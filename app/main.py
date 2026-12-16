@@ -16,7 +16,7 @@ def main() -> int:
     configure_logging()
     if sys.platform == "win32":
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FaultBench.CAN.SignalTool.V21")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FaultBench.CAN.SignalTool.V22")
     app = QApplication(sys.argv)
     app.setApplicationVersion(__version__)
     app.setWindowIcon(QIcon(str(Path(__file__).parent / "ui" / "assets" / "pulse.ico")))

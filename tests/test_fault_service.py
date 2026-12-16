@@ -72,9 +72,12 @@ def test_timed_fault_auto_recover() -> None:
     service.inject(FaultRequest(
         fault_type=FaultType.MESSAGE_DROP, message_name="EngineData",
         trigger_mode=TriggerMode.TIMED, duration_ms=200))
-    drain()
+    # The old 200 ms sleep sampled exactly at the expiration boundary.
+    service._queue.join()
     assert len(service.list_active()) == 1
-    time.sleep(0.6)
+    deadline=time.monotonic()+1.0
+    while service.list_active() and time.monotonic()<deadline:
+        time.sleep(.005)
     assert service.list_active() == []
 
 

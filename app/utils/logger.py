@@ -12,6 +12,7 @@ class QtLogBridge(QObject):
 
     message = pyqtSignal(str)
     technical = pyqtSignal(str)
+    canoe = pyqtSignal(object,str)
 
 
 def configure_logging(log_dir: str = "logs") -> logging.Logger:
@@ -28,4 +29,16 @@ def configure_logging(log_dir: str = "logs") -> logging.Logger:
     )
     fh.setFormatter(fmt)
     logger.addHandler(fh)
+    technical=logging.getLogger("fi_panel.technical")
+    technical.setLevel(logging.INFO)
+    technical.propagate=False
+    tech_file=logging.FileHandler(os.path.join(log_dir,"technical.log"),encoding="utf-8")
+    tech_file.setFormatter(fmt)
+    technical.addHandler(tech_file)
+    canoe=logging.getLogger("fi_panel.canoe")
+    canoe.setLevel(logging.INFO)
+    canoe.propagate=False
+    canoe_file=logging.FileHandler(os.path.join(log_dir,"canoe_write.log"),encoding="utf-8")
+    canoe_file.setFormatter(fmt)
+    canoe.addHandler(canoe_file)
     return logger

@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QEvent
 from app.ui.layout import ShortLabel
+from app.ui.panels.queue_table import QueueTable
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QSizePolicy,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -30,6 +31,9 @@ class ActiveFaultTable(QWidget):
         self.steps = []
         self.origin = None
         self.busy = False
+        self.manual_mode = False
+        self.case_label=""
+        self.multiple=False
         layout = QVBoxLayout(self)
         self.setProperty("card",True)
         self.setMinimumHeight(105)
@@ -47,16 +51,19 @@ class ActiveFaultTable(QWidget):
         self.info = ShortLabel()
         self.info.setProperty("muted",True)
         toolbar.addWidget(self.info,1)
-        for attr,title in (("import_btn","导入用例"),("paste_btn","粘贴步骤"),("run_btn","开始用例"),
+        for attr,title in (("import_btn","批量导入"),("paste_btn","粘贴步骤"),("next_btn","下一用例"),("update_btn","更新选中"),("remove_btn","移除选中"),("run_btn","开始用例"),
                            ("end_btn","结束并恢复"),("clear_btn","清空计划")):
             btn = QPushButton(title)
             setattr(self,attr,btn)
             toolbar.addWidget(btn)
         self.run_btn.setProperty("primary",True)
+        self.next_btn.setToolTip("当前用例到达保持阶段后，恢复本条并进入下一条")
         self.import_btn.setToolTip("从 CSV、XLSX 或 TXT 识别输入并匹配 DBC")
         self.end_btn.setToolTip("停止当前用例并恢复该用例接管的输入")
         layout.addLayout(toolbar)
-        self._table = QTableWidget(0,len(_COLUMNS))
+        self.update_btn.setToolTip("用右侧配置替换选中的手动队列项")
+        self.remove_btn.setToolTip("从队列删除所选行（Delete）")
+        self._table = QueueTable(0,len(_COLUMNS))
         t = self._table
         t.setHorizontalHeaderLabels(_COLUMNS)
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -139,7 +146,20 @@ class ActiveFaultTable(QWidget):
         if 0 <= row < len(self.steps):
             self.inspect_requested.emit(self.steps[row])
 
-    def set_plan(self,steps,running=False,origin=None,active=None):
+    def set_plan(self,steps,running=False,origin=None,active=None,*,manual=False):
+        self.manual_mode=manual
+        self._table.configure(len(steps) if manual and not running else 0)
+        self.update_btn.setVisible(manual)
+        self.remove_btn.setVisible(manual)
+        self.update_btn.setEnabled(not running)
+        self.remove_btn.setEnabled(not running)
+        self.import_btn.setVisible(not manual)
+        self.paste_btn.setVisible(not manual and not self.multiple)
+        self.next_btn.setVisible(not manual and self.multiple)
+        self.run_btn.setText("执行队列" if manual else "开始用例")
+        self.clear_btn.setText("清空队列" if manual else "清空计划")
+        self._table.horizontalHeaderItem(4).setText("预计开始" if manual else "计划开始")
+        self._table.horizontalHeaderItem(4).setToolTip("按各行定时时长累加，实际还包括读回和恢复耗时" if manual else "自用例开始计时")
         self.steps = list(steps)
         self.busy = running
         self.origin = origin
@@ -151,15 +171,27 @@ class ActiveFaultTable(QWidget):
         self._update_info()
         self.refresh(self._active if active is None else active)
 
+    def batch_label(self,label,multiple=False,can_next=False):
+        self.case_label=label
+        self.multiple=multiple
+        self.next_btn.setVisible(multiple and not self.manual_mode)
+        self.next_btn.setEnabled(can_next)
+        self.paste_btn.setVisible(not self.manual_mode and not multiple)
+        self._update_info()
+
     def _update_info(self):
         if self.steps:
             text=f"{len(self.steps)} 条"
             if self.busy:
-                text+=" · 执行中"
+                text+=" · 保持中" if all(s.status in ("保持中","已完成") for s in self.steps) else " · 执行中"
+            elif self.manual_mode and self.width()>725:
+                text+=" · 拖动行调整顺序"
             elif self.width()>750:
                 text+=" · 点击行定位信号"
         else:
             text="手动注入或导入用例" if self.width()>750 else ""
+        if self.case_label and not self.manual_mode:
+            text=self.case_label+"  ·  "+text.split(" · ")[0]
         self.info.setText(text)
 
     def resizeEvent(self,event):
@@ -178,6 +210,7 @@ class ActiveFaultTable(QWidget):
             self._table.setItem(row,i,item)
 
     def refresh(self,active_faults):
+        selected=self._table.currentRow()
         self._active = list(active_faults)
         owned = {s.fid for s in self.steps if s.fid} if self.busy else set()
         self._manual = [a for a in self._active if a.fault_id not in owned]
@@ -187,6 +220,13 @@ class ActiveFaultTable(QWidget):
         t.setRowCount(0)
         t.setRowCount(len(self.steps)+len(self._manual))
         focus = None
+        later=set()
+        replaced=set()
+        if self.manual_mode:
+            for i in reversed(range(len(self.steps))):
+                if self.steps[i].target in later:
+                    replaced.add(i)
+                later.add(self.steps[i].target)
         for i,s in enumerate(self.steps):
             req = s.req
             target = f"{req.message_name}.{req.signal_name}" if req.signal_name else f"{req.message_name} / {FAULT_TYPE_LABELS[req.fault_type]}"
@@ -194,6 +234,11 @@ class ActiveFaultTable(QWidget):
             values = [f"{i+1:02d}  {s.label}",req.bus,target,val,seconds(s.start_ms),
                       seconds(s.duration_ms) if s.duration_ms is not None else "到结束",
                       "—" if s.actual_ms is None else seconds(s.actual_ms),s.status,"—","查看信号"]
+            if self.manual_mode:
+                values[0]=f"≡   {i+1:02d}" if not self.busy else f"{i+1:02d}"
+                if not s.duration_ms and i in replaced:
+                    values[5]="至下次更新"
+                values[9]="拖动排序" if not self.busy else "查看信号"
             self._row(i,values,f"{s.source}   {s.label} → {req.bus}.{target}\n{s.detail or s.fid}".strip())
             if s.status in ("执行中","保持中","写入中","失败"):
                 focus = i
@@ -213,6 +258,8 @@ class ActiveFaultTable(QWidget):
             t.setCellWidget(i,9,buttons)
         self._fit_columns()
         self._countdowns()
+        if self.manual_mode and not self.busy and 0<=selected<len(self.steps):
+            t.setCurrentCell(selected,2)
         if focus is not None:
             t.scrollToItem(t.item(focus,2))
         t.setUpdatesEnabled(True)
@@ -222,7 +269,8 @@ class ActiveFaultTable(QWidget):
             now=(time.monotonic()-self.origin)*1000
             for i,s in enumerate(self.steps):
                 if s.status=="执行中":
-                    self._table.item(i,8).setText(f"{max(0,s.end_ms-now)/1000:.1f} s")
+                    end=(s.confirmed_ms+s.duration_ms if s.confirmed_ms is not None else s.end_ms)
+                    self._table.item(i,8).setText(f"{max(0,end-now)/1000:.1f} s")
                 elif s.status=="保持中":
                     self._table.item(i,8).setText("到结束")
         for i,f in enumerate(self._manual,len(self.steps)):

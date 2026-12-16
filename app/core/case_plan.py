@@ -124,6 +124,7 @@ class Step:
     actual_ms: int | None = None
     fid: str = ""
     detail: str = ""
+    confirmed_ms: int | None = None
 
     @property
     def target(self):

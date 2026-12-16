@@ -160,6 +160,7 @@ class RealCanoeClient(CanoeClient):
         try:
             app = win32com.client.DispatchEx("CANoe.Application")
             original = Path(cfg_path)
+            demo=self._is_bundled_demo(original)
             working = self._reusable_demo_workspace(app, original)
             reused = working is not None
             if working is None:
@@ -168,7 +169,7 @@ class RealCanoeClient(CanoeClient):
                 if bool(app.Configuration.Modified):
                     raise CanoeError("当前 CANoe 工程有未保存的改动。请先在 CANoe 中处理这些改动，再重新连接。")
                 working = stage_project(original)
-                if original.resolve() == DEMO_CFG.resolve():
+                if demo:
                     prepare_demo_velocity_range(working)
                 app.Open(str(working), False, False)
                 if Path(str(app.Configuration.FullName)).resolve() != working.resolve():
@@ -181,7 +182,7 @@ class RealCanoeClient(CanoeClient):
             if not reused and int(app.Configuration.OnlineSetup.WorkingMode) in SIMULATED_BUS_MODES:
                 self._quarantine_legacy_placeholder()
             self._demo_velocity = (
-                original.resolve() == DEMO_CFG.resolve()
+                demo
                 and int(app.Configuration.OnlineSetup.WorkingMode) in SIMULATED_BUS_MODES
             )
             if self._demo_velocity:
@@ -205,8 +206,19 @@ class RealCanoeClient(CanoeClient):
             raise CanoeError(f"连接 CANoe 工程副本失败：{exc}") from exc
 
     @staticmethod
+    def _is_bundled_demo(original: Path) -> bool:
+        # Users may choose an identical project from an earlier installation.
+        if original.name!=DEMO_CFG.name:
+            return False
+        if original.resolve()==DEMO_CFG.resolve():
+            return True
+        files=[DEMO_CFG,*DEMO_CFG.parent.glob("*.can"),*DEMO_CFG.parent.glob("*.dbc")]
+        return all((original.parent/f.name).is_file() and
+                   (original.parent/f.name).read_bytes()==f.read_bytes() for f in files)
+
+    @staticmethod
     def _reusable_demo_workspace(app: Any, original: Path) -> Path | None:
-        if original.resolve() != DEMO_CFG.resolve():
+        if not RealCanoeClient._is_bundled_demo(original):
             return None
         working = Path(str(app.Configuration.FullName)).resolve()
         if (
@@ -426,6 +438,10 @@ class RealCanoeClient(CanoeClient):
         self._demo_velocity = False
         self._demo_overrange = False
 
+    def read_write_window(self):
+        self._ensure_connected()
+        return str(self._thread_app().UI.Write.Text or "")
+
     def _thread_app(self):
         return getattr(self._command_proxy, "app", self._app)
 
@@ -587,6 +603,20 @@ class RealCanoeClient(CanoeClient):
             raise CanoeError(f"{exc}，已回退至上一次输入") from exc
         return original
 
+    def _demo_lock_reason(self,app,req):
+        if not (self._demo_velocity and req.bus.casefold()=="can1" and
+                (req.message_name,req.signal_name)==("LockingState","LockState")):
+            return ""
+        try:
+            ignition=app.Bus.GetSignal(1,"EngineStatus","IgnitionStatus")
+            speed=app.Bus.GetSignal(1,"EngineStatus","Velocity")
+            if ignition.IsOnline and speed.IsOnline and ignition.Value==1 and speed.Value>15:
+                return (f"点火状态为 1，车速为 {speed.Value:g}，示例工程在车速大于 15 时自动上锁。"
+                        "如需测试解锁请求，请选择 LockingRq.LockRequest，并单独观察 LockState")
+        except Exception:
+            pass
+        return ""
+
     def _prepare_signal_write(self, app, req, value, restore, occupied):
         target_name = f"{req.bus or 'CAN1'} / {req.message_name}.{req.signal_name}"
         match = re.fullmatch(r"CAN\s*([1-9][0-9]*)", (req.bus or "CAN1").strip(), re.I)
@@ -608,8 +638,18 @@ class RealCanoeClient(CanoeClient):
                 expected = int(number) if raw else float(number)
                 if not math.isfinite(expected) or (raw and not -(1 << 63) <= expected < 1 << 64):
                     raise ValueError("数值超出 CANoe 表达范围")
+                if expected==1:
+                    reason=self._demo_lock_reason(app,req)
+                    if reason:
+                        raise CanoeError(f"{target_name} 无法保持解锁。{reason}")
             else:
                 binding, raw, expected = restore
+                # LockState is a derived output, not the saved control input.
+                # Validate the original LockRq against the transmitted request.
+                if (self._demo_velocity and channel==1 and binding==("testNS","LockRq")
+                        and (req.message_name,req.signal_name)==("LockingState","LockState")):
+                    target=app.Bus.GetSignal(channel,"LockingRq","LockRequest")
+                    target_name="CAN1 / LockingRq.LockRequest（恢复控制输入）"
 
             attribute = "RawValue" if raw else "Value"
             if binding:
@@ -678,6 +718,8 @@ class RealCanoeClient(CanoeClient):
                     seen=getattr(item.target,item.attribute)
                     matches=(seen==item.expected if item.raw else
                              math.isclose(seen,item.expected,rel_tol=1e-9,abs_tol=1e-9))
+                    if item.binding is not None and item.owner.Value!=item.expected:
+                        differences.append(f"{item.name} 控制输入 {item.binding[1]} 未保持 {item.expected}")
                     if not item.target.IsOnline or not matches:
                         differences.append(f"{item.name} 预期 {item.expected}，读回 {seen}，在线 {bool(item.target.IsOnline)}")
                 now=time.monotonic()
@@ -722,7 +764,8 @@ class RealCanoeClient(CanoeClient):
             expected = Decimal(str(req.value))
             equal = current==expected if raw else math.isclose(current,float(expected),rel_tol=1e-9,abs_tol=1e-9)
             if not target.IsOnline or not equal:
-                mismatches.append(f"{req.bus}.{req.message_name}.{req.signal_name} 预期 {req.value}，读回 {current}，在线 {bool(target.IsOnline)}")
+                reason=self._demo_lock_reason(app,req)
+                mismatches.append(f"{req.bus}.{req.message_name}.{req.signal_name} 预期 {req.value}，读回 {current}，在线 {bool(target.IsOnline)} {reason}")
         return mismatches
 
     def set_demo_velocity(self, value: int) -> int:

@@ -11,6 +11,7 @@ from PyQt6.QtGui import QIcon
 from app.ui.layout import PaneSplitter, THEME, ICON, H, V
 from PyQt6.QtWidgets import (
     QInputDialog,
+    QPlainTextEdit,
     QFileDialog,
     QMainWindow,
     QMessageBox,
@@ -25,6 +26,10 @@ from PyQt6.QtWidgets import (
 from app import __version__
 from app.core.canoe_client import CanoeError, create_client
 from app.core.case_manager import CaseManager
+from app.core.manual_queue import manual_steps
+from app.core.case_library import CaseLibrary
+from app.core.write_log import WriteReader,load_log_tail
+from app.ui.dialogs.case_library import LibraryDialog
 from app.core.dbc_model import DbcModel
 from app.core.fault_service import FaultError, FaultService
 from app.core.models import FAULT_TYPE_LABELS, FaultRequest, FaultType
@@ -50,7 +55,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"CANoe 故障注入工具 v{__version__}")
         self.setWindowIcon(QIcon(ICON))
         self.setStyleSheet(THEME)
-        self._layout_settings=QSettings("FaultBench","Layout21")
+        self._layout_settings=QSettings("FaultBench","Layout22")
         self.setMinimumSize(580,400)
         screen=self.screen().availableGeometry()
         self.resize(min(1220,screen.width()-40),min(800,screen.height()-66))
@@ -61,7 +66,14 @@ class MainWindow(QMainWindow):
         self._case_manager = CaseManager()
         self._last_logged_msg: str | None = None
 
+        self._reader=None
+        self._library=CaseLibrary()
+        self._batch=[]
+        self._batch_pos=0
+        self._batch_advancing=False
+        self._batch_cancelled=False
         self._log_bridge = QtLogBridge()
+        self._log_bridge.canoe.connect(self._on_write_message)
         self._log_bridge.message.connect(self._on_log)
         self._log_bridge.technical.connect(self._on_technical_log)
 
@@ -69,8 +81,11 @@ class MainWindow(QMainWindow):
         self._state_bridge.state_changed.connect(self._on_service_state)
 
         self._run = None
+        self._queued = []
+        self._parked = []
         self._stop_after = False
         self._close_after = False
+        self._close_recovery_failed = False
         self._connected_cfg = None
         self._build_ui()
         self._connect_signals()
@@ -112,6 +127,12 @@ class MainWindow(QMainWindow):
             view.setReadOnly(True)
             view.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
             self.log_tabs.addTab(view,title)
+        self.canoe_log_view=QPlainTextEdit()
+        self.canoe_log_view.setReadOnly(True)
+        self.canoe_log_view.setMaximumBlockCount(5000)
+        self.canoe_log_view.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
+        self.canoe_log_view.setPlaceholderText("连接真实 CANoe 后显示 Write 窗口内容。也可从“日志”菜单读取日志文件。")
+        self.log_tabs.addTab(self.canoe_log_view,"CANoe 日志")
         self.body_splitter.addWidget(self.log_tabs)
         layout.addWidget(self.body_splitter,1)
         for pane in (self.connection_panel,self.injection_tree,self.fault_config,self.active_table):
@@ -202,6 +223,11 @@ class MainWindow(QMainWindow):
         self.injection_tree.item_selected.connect(self._on_item_selected)
 
         self.fault_config.inject_requested.connect(self._on_inject)
+        self.fault_config.enqueue_requested.connect(self._enqueue)
+        self.active_table.update_btn.clicked.connect(self._update_queued)
+        self.active_table.remove_btn.clicked.connect(self._remove_queued)
+        self.active_table._table.move_requested.connect(self._move_queued)
+        self.active_table._table.delete_requested.connect(self._remove_queued)
         self.fault_config.stop_requested.connect(self._on_stop_selected)
         self.fault_config.recover_all_requested.connect(self._on_recover_all)
         self.fault_config.save_case_requested.connect(self._on_save_case)
@@ -209,7 +235,8 @@ class MainWindow(QMainWindow):
 
         self.active_table.import_btn.clicked.connect(self._on_import_cases)
         self.active_table.paste_btn.clicked.connect(self._paste)
-        self.active_table.run_btn.clicked.connect(self._start_plan)
+        self.active_table.run_btn.clicked.connect(lambda:self._start_plan())
+        self.active_table.next_btn.clicked.connect(self._next_case)
         self.active_table.end_btn.clicked.connect(self._end_plan)
         self.active_table.clear_btn.clicked.connect(self._clear_plan)
         self.active_table.inspect_requested.connect(self._inspect_step)
@@ -220,7 +247,11 @@ class MainWindow(QMainWindow):
         case_menu = self.menuBar().addMenu("用例")
         case_menu.addAction("导出 CSV…", self._on_export_cases_csv)
         case_menu.addAction("导出 Excel…", self._on_export_cases_excel)
-        case_menu.addAction("导入 CSV / Excel / TXT…", self._on_import_cases)
+        case_menu.addAction("批量导入用例…", self._on_import_cases)
+        self._library_action=self.menuBar().addAction("用例库 (0)")
+        self._library_action.triggered.connect(lambda:self._open_library())
+        self._library_action.setShortcut("Ctrl+L")
+        case_menu.addAction("从用例库选择…",lambda:self._open_library())
         case_menu.addAction("粘贴用例步骤…", self._paste)
 
         view_menu=self.menuBar().addMenu("视图")
@@ -237,17 +268,18 @@ class MainWindow(QMainWindow):
         reset.triggered.connect(self._reset_layout)
         log_menu = self.menuBar().addMenu("日志")
         log_menu.addAction("导出日志…", self._on_export_log)
+        log_menu.addAction("查看 CANoe 日志文件…",self._open_log_file)
 
     # ---- 连接 / 测量 ----
     def _on_connect(self, cfg_path: str, mode: str) -> None:
-        if self._service and (self._service.plan_running or self._service.list_active()):
+        if self._service and (self._service.pending_work or self._service.list_active()):
             self._on_log("请先结束用例并恢复活动故障，再切换工程")
             return
         try:
             client = create_client(mode)
             client.connect(cfg_path)
             service = FaultService(client, self._dbc_model, self._log_technical_threadsafe)
-            service.set_state_callback(self._state_bridge.state_changed.emit)
+            service.set_state_callback(lambda state: self._state_bridge.state_changed.emit((service,state)))
             service.start_worker()
         except CanoeError as exc:
             self._connected_cfg=None
@@ -263,9 +295,11 @@ class MainWindow(QMainWindow):
         self._connected_cfg = (cfg_path,mode)
         if mode=="real":
             self._project_dbc(cfg_path)
+        self._start_write_reader(client,mode)
         version = self._client.get_canoe_version()
         self.connection_panel.set_status("● 已连接", "green")
         self._on_log(f"连接成功（{version}），工程：{cfg_path or '(模拟)'}")
+        self._log_technical_threadsafe(f"连接模式 {mode}，版本 {version}，工程 {cfg_path}")
         working_cfg = getattr(client, "working_cfg_path", "")
         if working_cfg:
             self._on_log(f"CANoe 已打开工作副本：{working_cfg}")
@@ -285,6 +319,7 @@ class MainWindow(QMainWindow):
             if not self._dbc_model or Path(self._dbc_model.path).resolve()!=choices[0].resolve():
                 self._on_load_dbc(str(choices[0]))
         elif not self._dbc_model or Path(self._dbc_model.path).parent.resolve()!=cfg.parent.resolve():
+            self._parked=[]
             self._clear_plan()
             self._dbc_model=None
             self.injection_tree.load_model(None)
@@ -302,17 +337,27 @@ class MainWindow(QMainWindow):
             self._client.start_measurement()
             self.connection_panel.set_status("● 测量中","green")
             self._on_log("测量已启动")
+            self._log_technical_threadsafe("测量已启动")
         except CanoeError as exc:
             self._on_log(f"启动测量失败：{exc}")
 
     def _on_stop(self) -> None:
+        self._batch_cancelled=True
         if not self._client:
             return
+        if self._stop_after:
+            return
+        if self._service and (self._service.pending_work or self._service.list_active()):
+            self._log_technical_threadsafe("用户请求停止测量，等待恢复完成")
+            self._stop_after=True
+            self._on_log("停止测量请求已收到，先等待注入和恢复操作完成")
+            try:
+                self._service.recover_all("停止测量")
+            except FaultError as exc:
+                self._stop_after=False
+                self._on_log(f"停止测量失败：{exc}")
+            return
         try:
-            if self._service and self._service.plan_running:
-                self._stop_after=True
-                self._end_plan()
-                return
             self._client.stop_measurement()
         except CanoeError as exc:
             self._on_log(f"停止测量失败：{exc}")
@@ -322,6 +367,7 @@ class MainWindow(QMainWindow):
         self.active_table.refresh([])
         self.connection_panel.set_status("● 已连接","green")
         self._on_log("测量已停止，活动故障表已清空")
+        self._log_technical_threadsafe("停止测量请求已完成")
 
     # ---- DBC / 注入点 ----
     def _on_load_dbc(self, path: str) -> None:
@@ -335,8 +381,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "DBC 加载失败", str(exc))
             return
         if self.active_table.steps:
+            self._parked=[]
             self._clear_plan()
-            self._on_log("DBC 已切换，请重新导入用例以匹配当前信号")
+            self._on_log("DBC 已切换，请重新选择队列信号或导入用例")
         self.injection_tree.load_model(self._dbc_model)
         self.fault_config.set_target("","")
         if self._service:
@@ -362,11 +409,15 @@ class MainWindow(QMainWindow):
                 return
         try:
             fid = self._service.inject(req)
-            self._on_log(f"已提交故障注入请求：{fid}，等待执行确认")
+            if req.dry_run:
+                self._on_log(f"已提交预演请求：{fid}，不会写入")
+            else:
+                detail=f"确认后 {req.duration_ms} ms 自动恢复" if req.trigger_mode==TriggerMode.TIMED else "保持至停止或更新"
+                self._on_log(f"已提交单条注入 {fid}，{detail}。"+("整组执行请点击活动故障栏的执行按钮。" if self.active_table.steps else ""))
             self.injection_tree.record_recent(
                 req.message_name or "", req.signal_name or "", req.bus or "CAN1"
             )
-        except FaultError as exc:
+        except (FaultError,ValueError) as exc:
             self._on_log(f"注入失败：{exc}")
             QMessageBox.warning(self, "注入失败", str(exc))
 
@@ -380,6 +431,10 @@ class MainWindow(QMainWindow):
             f"故障值：{req.value or '-'}\n"
             f"触发方式：{req.trigger_mode.value}"
         )
+        if req.trigger_mode==TriggerMode.TIMED:
+            msg+=f"（确认后 {req.duration_ms} ms 自动恢复）"
+        if self.active_table.steps:
+            msg+="\n本次只执行右侧单条配置。整组执行请使用活动故障栏的按钮。"
         return (
             QMessageBox.question(self, "确认注入", msg)
             == QMessageBox.StandardButton.Yes
@@ -405,7 +460,7 @@ class MainWindow(QMainWindow):
     def _on_stop_selected(self) -> None:
         fid = self.active_table.selected_fault_id()
         if not fid:
-            self._on_log("请先在活动故障表中选择要停止的故障")
+            self._on_log("整组正在执行，请使用“结束并恢复”" if self.active_table.busy else "请先在活动故障表中选择已注入的单条故障")
             return
         self._on_stop_fault(fid)
 
@@ -413,8 +468,10 @@ class MainWindow(QMainWindow):
         if not self._service:
             return
         try:
-            self._service.stop(fault_id)
-            self._on_log(f"已提交停止请求：{fault_id}")
+            if self._service.stop(fault_id):
+                self._on_log(f"已提交停止请求：{fault_id}")
+            else:
+                self._on_log("该故障正在恢复，无需重复提交")
         except FaultError as exc:
             self._on_log(str(exc))
 
@@ -428,14 +485,17 @@ class MainWindow(QMainWindow):
             self._on_log(str(exc))
 
     def _on_recover_all(self) -> None:
+        self._batch_cancelled=True
         if not self._service:
             return
         if not self._client or not self._client.is_connected():
             self._on_log("未连接，全部恢复已禁用")
             return
         try:
-            self._service.recover_all()
-            self._on_log("已提交全部恢复请求")
+            if self._service.recover_all():
+                self._on_log("已提交全部恢复请求")
+            else:
+                self._on_log("全部恢复正在执行，无需重复提交")
         except FaultError as exc:
             self._on_log(str(exc))
 
@@ -477,7 +537,7 @@ class MainWindow(QMainWindow):
             return
         try:
             reqs = self._requests_to_export()
-            self._case_manager.export_csv(reqs, path)
+            self._case_manager.export_csv(reqs, path, manual=bool(self._queued))
             self._on_log(f"用例已导出（共 {len(reqs)} 条）：{path}")
         except Exception as exc:
             self._on_log(f"导出用例失败：{exc}")
@@ -490,13 +550,15 @@ class MainWindow(QMainWindow):
             return
         try:
             reqs = self._requests_to_export()
-            self._case_manager.export_excel(reqs, path)
+            self._case_manager.export_excel(reqs, path, manual=bool(self._queued))
             self._on_log(f"用例已导出（共 {len(reqs)} 条）：{path}")
         except Exception as exc:
             self._on_log(f"导出用例失败：{exc}")
 
     def _requests_to_export(self) -> list[FaultRequest]:
         """导出用例：优先导出本次会话已注入的全部用例；无历史时退回当前表单。"""
+        if self._queued:
+            return [replace(req) for req in self._queued]
         if self.active_table.steps:
             return [replace(s.req,duration_ms=s.duration_ms,
                             trigger_mode=TriggerMode.TIMED if s.duration_ms else TriggerMode.MANUAL,
@@ -508,15 +570,119 @@ class MainWindow(QMainWindow):
         return [self.fault_config.build_request()]
 
     def _on_import_cases(self):
-        path,_ = QFileDialog.getOpenFileName(self,"导入用例","configs/cases/","用例文件 (*.csv *.xlsx *.txt)")
-        if path:
-            self._import_path(path)
+        paths,_=QFileDialog.getOpenFileNames(self,"批量导入用例（可同时选择多个文件）",
+                    "configs/cases/","用例文件 (*.csv *.xlsx *.txt *.yaml *.yml)")
+        if paths:
+            self._import_paths(paths)
 
     def _import_path(self,path):
+        self._import_paths([path])
+
+    def _import_paths(self,paths):
+        added,failures=self._library.add(paths)
+        self._library_action.setText(f"用例库 ({len(self._library.entries)})")
+        for error in failures:
+            self._on_log(f"导入失败：{error}")
+        if not added:
+            self._import_error("没有可用的用例。"+("；".join(failures[:3])))
+            return
+        self._on_log(f"已从 {len(paths)} 个文件读取 {len(added)} 条用例。可从用例库再次选择")
+        if self.active_table.busy or self._queued or self._dbc_model is None:
+            self._on_log("用例已保存到本次会话的用例库，请在结束当前任务并加载 DBC 后选择")
+            return
+        if len(added)==1 and not failures:
+            self._load_entries(added)
+        else:
+            self._open_library()
+
+    def _open_library(self):
+        if not self._library.entries:
+            self._on_import_cases()
+            return
+        if self.active_table.busy or self._queued:
+            self._on_log("请先结束执行或清空手动队列，再选择其他用例")
+            return
+        if self._dbc_model is None:
+            self._on_log("请先在左侧加载 DBC，再从用例库选择")
+            return
+        dialog=LibraryDialog(self._library,self)
+        if dialog.exec():
+            self._load_entries(dialog.picked)
+        dialog.deleteLater()
+
+    def _load_entries(self,entries):
+        if not entries or self.active_table.busy or self._queued:
+            return
+        prepared=[]
+        defaults={}
         try:
-            self._load_rows(read_file(path,self._choose),Path(path).name)
+            for entry in entries:
+                requests=self._case_manager.read_manual_queue(entry.rows)
+                if requests:
+                    steps=manual_steps(requests,self._dbc_model)
+                else:
+                    steps=self._prepare_rows(entry.rows,defaults)
+                if not steps:
+                    return
+                prepared.append((entry,steps,bool(requests)))
         except Exception as exc:
-            self._import_error(exc)
+            self._import_error(f"{entry.label}：{exc}。所选批次未载入，原计划保持不变")
+            return
+        self._batch_cancelled=False
+        self._batch_advancing=False
+        if len(prepared)==1 and prepared[0][2]:
+            self._show_queued([s.req for s in prepared[0][1]],0)
+            self._on_log(f"已载入可编辑的手动队列 {entries[0].label}")
+            return
+        self._batch=prepared
+        self._batch_pos=0
+        self._preview_batch()
+        self._on_log(f"已载入 {len(prepared)} 条用例，点击“开始用例”执行。保持到结束的步骤需手动切换")
+        for i,(entry,steps,_) in enumerate(prepared,1):
+            self._log_technical_threadsafe(f"待执行 {i}/{len(prepared)} {entry.label}，{len(steps)} 项")
+
+    def _batch_label(self):
+        if not self._batch:
+            self.active_table.batch_label("")
+            return
+        entry=self._batch[self._batch_pos][0]
+        count=len(self._batch)
+        label=entry.case_id or entry.sheet or entry.path.stem
+        rows=self.active_table.steps
+        can_next=bool(count>1 and self._batch_pos+1<count and self._run and not self._run.done
+                      and rows and all(s.status in ("已完成","保持中") for s in rows)
+                      and any(s.status=="保持中" for s in rows))
+        self.active_table.batch_label(f"{self._batch_pos+1}/{count}  {label}",count>1,can_next)
+        self.active_table.info.setToolTip(entry.label+"  "+entry.title)
+
+    def _preview_batch(self):
+        entry,steps,_=self._batch[self._batch_pos]
+        self.active_table.set_plan(steps)
+        self._batch_label()
+        self._inspect_step(steps[0])
+        self._on_log(f"当前用例 {self._batch_pos+1}/{len(self._batch)}  {entry.label}，共 {len(steps)} 项")
+
+    def _next_case(self):
+        if self._run and self.active_table.next_btn.isEnabled() and self._service.plan_running:
+            self.active_table.next_btn.setEnabled(False)
+            self._service.cancel_plan("结束本条并继续")
+
+    def _advance_batch(self):
+        if not self._batch_advancing:
+            return
+        self._batch_advancing=False
+        self.fault_config._add_btn.setEnabled(True)
+        if self._batch_cancelled or not self._batch or self._close_after or self._stop_after:
+            self.active_table.set_plan(self.active_table.steps)
+            self._batch_label()
+            return
+        if self._service.pending_work:
+            self._on_log("还有未完成的命令，已暂停后续用例")
+            self.active_table.set_plan(self.active_table.steps)
+            return
+        self._batch_pos+=1
+        self._preview_batch()
+        self._start_plan(advance=True)
 
     def _paste(self):
         text,ok = QInputDialog.getMultiLineText(self,"粘贴用例步骤",
@@ -541,6 +707,26 @@ class MainWindow(QMainWindow):
             raise ValueError("请先结束正在执行的用例")
         if self._dbc_model is None:
             raise ValueError("请先在左侧加载 DBC")
+        if self._queued:
+            raise ValueError("手动队列仍有内容，可先导出保存，再清空队列后导入")
+        queued=self._case_manager.read_manual_queue(rows)
+        if queued:
+            self._show_queued(queued,0)
+            self._on_log(f"已导入手动队列 {name}，共 {len(queued)} 项，可拖动排序")
+            return
+        steps=self._prepare_rows(rows,{})
+        if not steps:
+            return
+        self._batch=[]
+        self._batch_label()
+        self._run=None
+        self.active_table.set_plan(steps)
+        self._inspect_step(steps[0])
+        self._log_technical_threadsafe(f"已导入 {name}，用例 {steps[0].req.related_case_id or '-'}，{len(steps)} 条")
+        self._on_log(f"已导入 {name} {steps[0].req.related_case_id or ''}，共 {len(steps)} 条，"
+                     f"{len({s.target for s in steps})} 个目标。请核对活动故障后点击“开始用例”。")
+
+    def _prepare_rows(self,rows,defaults):
         mappings={}
         def choose(label,options):
             k=(label,tuple(options))
@@ -548,23 +734,96 @@ class MainWindow(QMainWindow):
                 mappings[k]=self._choose(label,options)
             return mappings[k]
         try:
-            steps=make_plan(rows,self._dbc_model,choose)
+            return make_plan(rows,self._dbc_model,choose,defaults.get("ms"))
         except ValueError as exc:
             if "缺少持续时间" not in str(exc):
                 raise
             ms,ok=QInputDialog.getInt(self,"补充缺失的时间",
-                       "未指定持续时间的中间步骤使用多少毫秒？末步未指定时保持到结束。",1000,1,2147483647)
+                      "本次所选用例中，无时长的中间步骤使用多少毫秒？末步留空会保持到结束。",
+                      1000,1,2147483647)
             if not ok:
-                return
-            steps=make_plan(rows,self._dbc_model,choose,ms)
+                return None
+            defaults["ms"]=ms
+            return make_plan(rows,self._dbc_model,choose,ms)
+
+    def _can_edit(self):
+        if self.active_table.busy or self._stop_after or self._close_after:
+            self._on_log("执行或恢复期间队列已锁定")
+            return False
+        return True
+
+    def _show_queued(self,requests,index):
+        preview=manual_steps(requests,self._dbc_model)
+        if not self._queued:
+            self._parked=list(self.active_table.steps)
+        self._queued=list(requests)
         self._run=None
-        self.active_table.set_plan(steps)
-        self._inspect_step(steps[0])
-        self._on_log(f"已导入 {name} {steps[0].req.related_case_id or ''}，共 {len(steps)} 条，"
-                     f"{len({s.target for s in steps})} 个目标。请核对活动故障后点击“开始用例”。")
+        self.active_table.set_plan(preview,manual=True)
+        table=self.active_table._table
+        table.setCurrentCell(index,2)
+        table.scrollToItem(table.item(index,2))
+        self._inspect_step(preview[index])
+
+    def _enqueue(self,req):
+        if not self._can_edit():
+            return
+        try:
+            self._show_queued([*self._queued,replace(req)],len(self._queued))
+            self._on_log(f"已加入第 {len(self._queued)} 项：{req.message_name}.{req.signal_name or req.fault_type.value} "
+                         f"{req.value or ''}。可拖动排序，点击“执行队列”统一下发")
+        except ValueError as exc:
+            self._on_log(f"入队失败：{exc}")
+
+    def _selected_queued(self):
+        row=self.active_table._table.currentRow()
+        if not 0<=row<len(self._queued):
+            self._on_log("请先在活动故障中选择手动队列项")
+            return -1
+        return row
+
+    def _update_queued(self):
+        if not self._can_edit():
+            return
+        index=self._selected_queued()
+        if index>=0:
+            reqs=list(self._queued)
+            reqs[index]=self.fault_config.build_request()
+            try:
+                self._show_queued(reqs,index)
+                self._on_log(f"已更新手动队列第 {index+1} 项")
+            except ValueError as exc:
+                self._on_log(f"更新失败：{exc}")
+
+    def _remove_queued(self):
+        if not self._can_edit():
+            return
+        i=self._selected_queued()
+        if i<0:
+            return
+        reqs=self._queued[:i]+self._queued[i+1:]
+        if reqs:
+            self._show_queued(reqs,min(i,len(reqs)-1))
+        else:
+            self._clear_plan()
+        self._on_log(f"已移除手动队列第 {i+1} 项")
+
+    def _move_queued(self,old,new):
+        if not self._can_edit() or old==new or not (0<=old<len(self._queued) and 0<=new<len(self._queued)):
+            return
+        reqs=list(self._queued)
+        reqs.insert(new,reqs.pop(old))
+        self._show_queued(reqs,new)
+        self._on_log(f"手动队列第 {old+1} 项移至第 {new+1} 项，已重新计算时间")
 
     def _inspect_step(self,s):
         self.injection_tree.reveal(s.req)
+        if self._queued and self.active_table.manual_mode:
+            index=next((i for i,row in enumerate(self.active_table.steps) if row is s),None)
+            if index is not None and index<len(self._queued):
+                preview=self.fault_config._dry_run_check.isChecked()
+                self.fault_config.apply_case(self._queued[index])
+                self.fault_config._dry_run_check.setChecked(preview)
+                return
         self.fault_config.apply_case(replace(s.req,duration_ms=s.duration_ms,
             trigger_mode=TriggerMode.TIMED if s.duration_ms else TriggerMode.MANUAL))
 
@@ -575,21 +834,42 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def _start_plan(self):
+    def _start_plan(self,advance=False):
         if not self._service or not self._client.is_measurement_running():
             self._on_log("请先连接并启动测量，再开始用例")
             return
         if not self._matches_connection():
             return
         try:
-            self._run=self._service.start_plan(self.active_table.steps)
-            self.active_table.set_plan(self._run.steps,True)
-            self._on_log(f"开始执行 {len(self._run.steps)} 条计划，按相对开始时间下发")
+            manual=bool(self._queued)
+            if not advance:
+                self._batch_cancelled=False
+                if self._batch and not manual and self._batch_pos:
+                    self._batch_pos=0
+                    self._preview_batch()
+            ordered=manual or bool(self._batch and self._batch[self._batch_pos][2])
+            steps=manual_steps(self._queued,self._dbc_model) if manual else self.active_table.steps
+            if manual and self.fault_config._dry_run_check.isChecked():
+                raise ValueError("仅预演已开启，手动队列未执行")
+            if manual and self.fault_config.confirm_enabled():
+                answer=QMessageBox.question(self,"确认执行队列",
+                    f"按活动故障表顺序执行共 {len(steps)} 项？只确认这一次。\n"
+                    "定时项确认后计时，其他项保持并立即继续。可随时结束并恢复。")
+                if answer!=QMessageBox.StandardButton.Yes:
+                    return
+            if not manual and self._batch:
+                entry=self._batch[self._batch_pos][0]
+                self._log_technical_threadsafe(f"执行 {self._batch_pos+1}/{len(self._batch)} {entry.label}")
+            self._run=self._service.start_plan(steps,manual=ordered)
+            self.fault_config._add_btn.setEnabled(False)
+            self.active_table.set_plan(self._run.steps,True,manual=manual)
+            self._on_log(f"开始执行 {len(steps)} 条计划，"+("按手动队列顺序下发" if manual else "按相对开始时间下发"))
         except (ValueError,FaultError) as exc:
             self._on_log(f"无法开始：{exc}")
             QMessageBox.warning(self,"无法开始用例",str(exc))
 
     def _end_plan(self):
+        self._batch_cancelled=True
         if self._service and self._service.plan_running:
             self._service.cancel_plan()
             self._on_log("正在结束用例并恢复初始输入")
@@ -598,18 +878,90 @@ class MainWindow(QMainWindow):
         if self._service and self._service.plan_running:
             return
         self._run=None
-        self.active_table.set_plan([])
+        self._queued=[]
+        parked,self._parked=self._parked,[]
+        self._batch_advancing=False
+        if not parked:
+            self._batch=[]
+            self._batch_pos=0
+        self.active_table.set_plan(parked)
+        self._batch_label()
+        if parked:
+            self._inspect_step(parked[0])
+            self._on_log("已清空手动队列，重新显示原导入计划")
 
     def closeEvent(self,event):
-        if self._service and self._service.plan_running:
-            self._close_after=True
-            self._end_plan()
-            event.ignore()
+        self._batch_cancelled=True
+        if (self._service and self._close_recovery_failed and self._service.list_active()
+                and not self._service.pending_work):
+            answer=QMessageBox.question(self,"恢复尚未确认",
+                "上次恢复未成功，退出可能留下未恢复的仿真输入。仍要关闭窗口吗？\n选择“否”可继续检查并重试。",
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
+            if answer==QMessageBox.StandardButton.Yes:
+                self._on_log("用户确认退出，仍有输入未确认恢复")
+                self._stop_write_reader()
+                self._service.stop_worker()
+                self._save_layout()
+                event.accept()
+            else:
+                self._close_recovery_failed=False
+                event.ignore()
             return
+        if self._service and (self._service.pending_work or self._service.list_active()):
+            event.ignore()
+            if not self._close_after:
+                self._close_after=True
+                try:
+                    self._service.recover_all("关闭窗口")
+                except FaultError as exc:
+                    self._close_after=False
+                    self._on_log(f"关闭前恢复失败：{exc}")
+            return
+        self._stop_write_reader()
         if self._service:
             self._service.stop_worker()
         self._save_layout()
         event.accept()
+
+    def _stop_write_reader(self):
+        if self._reader:
+            self._reader.stop()
+            self._reader=None
+
+    def _start_write_reader(self,client,mode):
+        self._stop_write_reader()
+        if mode!="real":
+            self._append_write("〔离线模拟未连接 CANoe Write，下面不会生成仿真日志〕")
+            return
+        self._append_write("〔连接 CANoe Write，首次同步包含窗口已有内容〕")
+        try:
+            self._reader=WriteReader(client,self._log_bridge.canoe.emit)
+            self._reader.start()
+        except Exception as exc:
+            self._stop_write_reader()
+            self._append_write(f"〔无法启动 Write 读取〕{exc}")
+
+    def _on_write_message(self,reader,text):
+        if reader is self._reader:
+            self._append_write(text)
+
+    def _append_write(self,text):
+        logging.getLogger("fi_panel.canoe").info(text)
+        self.canoe_log_view.appendPlainText(f"[{datetime.now():%H:%M:%S}] {text}")
+
+    def _open_log_file(self):
+        path,_=QFileDialog.getOpenFileName(self,"查看 CANoe 文本日志","","CANoe 文本日志 (*.log *.asc *.txt)")
+        if not path:
+            return
+        try:
+            data=load_log_tail(path)
+            # A local snapshot is displayed separately from the live Write file.
+            self.canoe_log_view.appendPlainText(f"〔文件快照 {Path(path).name}〕\n{data}\n〔文件快照结束〕")
+            self._show_log.setChecked(True)
+            self._expand_log_tab(2)
+            self.log_tabs.setCurrentIndex(2)
+        except Exception as exc:
+            self._on_log(f"读取日志文件失败：{exc}")
 
     def _on_export_log(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -623,30 +975,48 @@ class MainWindow(QMainWindow):
                 f.write(self.log_view.toPlainText())
                 f.write("\n=== 技术日志 ===\n")
                 f.write(self.tech_log_view.toPlainText())
+                f.write("\n=== CANoe 日志 ===\n")
+                f.write(self.canoe_log_view.toPlainText())
             self._on_log(f"日志已导出：{path}")
         except Exception as exc:
             self._on_log(f"导出日志失败：{exc}")
 
     # ---- 服务状态回调（后台线程 -> UI 线程）----
-    def _on_service_state(self, state) -> None:
+    def _on_service_state(self, payload):
+        service,state=payload
+        if service is not self._service:
+            return
+        if not state.active:
+            self._close_recovery_failed=False
         if self._run is not None and state.plan is self._run:
-            self.active_table.set_plan(state.rows,state.plan_running,state.plan_origin,state.active)
+            self.active_table.set_plan(state.rows,state.plan_running,state.plan_origin,state.active,
+                                       manual=bool(self._queued))
+            if not self._queued:
+                self._batch_label()
             if not state.plan_running:
+                run=self._run
                 self._run=None
-                if self._stop_after:
-                    self._stop_after=False
-                    if state.active:
-                        self._on_log("还有活动故障未恢复，请核对后再停止测量")
-                    else:
-                        self._on_stop()
-                if self._close_after:
-                    self._close_after=False
-                    if state.active:
-                        self._on_log("还有活动故障未恢复，窗口保持打开")
-                    else:
-                        self.close()
+                self.fault_config._add_btn.setEnabled(True)
+                if (not self._queued and not self._batch_cancelled and not run.error
+                        and run.stop_reason in ("计划执行完毕","结束本条并继续")
+                        and self._batch_pos+1<len(self._batch)):
+                    self._batch_advancing=True
+                    self.active_table.set_plan(state.rows,True,state.plan_origin,state.active)
+                    self.fault_config._add_btn.setEnabled(False)
+                    QTimer.singleShot(80,self._advance_batch)
         else:
             self.active_table.refresh(state.active)
+        if (self._stop_after or self._close_after) and not service.pending_work:
+            close,stop=self._close_after,self._stop_after
+            self._close_after=self._stop_after=False
+            if service.list_active():
+                self._close_recovery_failed=close
+                self._on_log("恢复失败，保留测量和活动故障，请核对技术日志后再次恢复")
+            else:
+                if stop:
+                    self._on_stop()
+                if close:
+                    self.close()
         if state.last_message and state.last_message != self._last_logged_msg:
             self._last_logged_msg = state.last_message
             self._on_log(state.last_message)
@@ -654,6 +1024,7 @@ class MainWindow(QMainWindow):
     # ---- 日志 ----
     def _log_technical_threadsafe(self, msg: str) -> None:
         """FaultService 技术日志（系统变量 / Ack / 错误细节）→ 技术日志视图。"""
+        logging.getLogger("fi_panel.technical").info(msg)
         self._log_bridge.technical.emit(msg)
 
     def _on_technical_log(self, msg: str) -> None:

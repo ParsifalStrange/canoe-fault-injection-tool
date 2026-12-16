@@ -42,13 +42,16 @@ class CaseManager:
             yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
     # ---- CSV 导入导出 ----
-    def export_csv(self, reqs: list[FaultRequest], path: str) -> None:
+    def export_csv(self, reqs: list[FaultRequest], path: str, *, manual=False) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=_FIELDS)
+            writer = csv.DictWriter(f, fieldnames=_FIELDS+(["manual_order"] if manual else []))
             writer.writeheader()
-            for req in reqs:
-                writer.writerow(self._to_row(req))
+            for i,req in enumerate(reqs,1):
+                row=self._to_row(req)
+                if manual:
+                    row["manual_order"]=i
+                writer.writerow(row)
 
     def import_csv(self, path: str) -> list[FaultRequest]:
         reqs: list[FaultRequest] = []
@@ -60,7 +63,7 @@ class CaseManager:
         return reqs
 
     # ---- Excel 导入导出（可选依赖 openpyxl）----
-    def export_excel(self, reqs: list[FaultRequest], path: str) -> None:
+    def export_excel(self, reqs: list[FaultRequest], path: str, *, manual=False) -> None:
         try:
             from openpyxl import Workbook
         except ImportError as exc:
@@ -69,9 +72,9 @@ class CaseManager:
         wb = Workbook()
         ws = wb.active
         ws.title = "故障用例"
-        ws.append(_FIELDS)
-        for req in reqs:
-            ws.append([self._to_row(req)[k] for k in _FIELDS])
+        ws.append(_FIELDS+(["manual_order"] if manual else []))
+        for i,req in enumerate(reqs,1):
+            ws.append([self._to_row(req)[k] for k in _FIELDS]+([i] if manual else []))
         wb.save(path)
 
     def import_excel(self, path: str) -> list[FaultRequest]:
@@ -92,6 +95,30 @@ class CaseManager:
             row = dict(zip(header, values))
             reqs.append(self._from_row(row))
         return reqs
+
+    def read_manual_queue(self,rows):
+        if not rows or "manual_order" not in rows[0]:
+            return None
+        header=rows[0]
+        if not set(_FIELDS).issubset(header):
+            raise ValueError("队列文件缺少导出字段")
+        numbered={}
+        for i,values in enumerate(rows[1:],2):
+            if not any(v not in ("",None) for v in values):
+                continue
+            row=dict(zip(header,values))
+            try:
+                number=int(str(row.get("manual_order")))
+                if number<1 or number in numbered:
+                    raise ValueError("顺序必须为不重复的正整数")
+                if str(row.get("dry_run")).strip().lower() not in {"false","0","否","no"}:
+                    raise ValueError("预演行或未明确执行模式")
+                numbered[number]=self._from_row(row)
+            except (TypeError,ValueError) as exc:
+                raise ValueError(f"队列第 {i} 行无效：{exc}") from exc
+        if not numbered:
+            raise ValueError("导入的队列为空")
+        return [numbered[k] for k in sorted(numbered)]
 
     # ---- 行转换 ----
     @staticmethod

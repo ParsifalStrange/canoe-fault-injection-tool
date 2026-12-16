@@ -32,6 +32,7 @@ from app.core.models import (
 
 
 class FaultConfigPanel(QWidget):
+    enqueue_requested = pyqtSignal(object)
     inject_requested = pyqtSignal(object)  # FaultRequest
     stop_requested = pyqtSignal()          # 停止当前选中的活动故障
     recover_all_requested = pyqtSignal()
@@ -133,16 +134,29 @@ class FaultConfigPanel(QWidget):
         self._reflow()
         footer=QHBoxLayout()
         footer.setSpacing(6)
-        self._inject_btn=QPushButton("手动注入")
+        self._inject_btn=QPushButton("单条注入")
         self._inject_btn.setProperty("primary",True)
+        self._inject_btn.setToolTip("只执行当前配置。整组故障请使用下方的开始用例或执行队列。")
         self._inject_btn.clicked.connect(self._on_inject)
+        self._add_btn=QPushButton("加入队列")
+        self._add_btn.setToolTip("把当前设置加入活动故障，拖动调整顺序后统一执行（Ctrl+Enter）")
+        self._add_btn.setShortcut("Ctrl+Return")
+        self._add_btn.clicked.connect(lambda:self.enqueue_requested.emit(self.build_request()))
         self._stop_btn=QPushButton("停止选中")
         self._stop_btn.clicked.connect(self.stop_requested.emit)
         self._recover_btn=QPushButton("全部恢复")
         self._recover_btn.clicked.connect(self.recover_all_requested.emit)
-        for btn in (self._inject_btn,self._stop_btn,self._recover_btn):
+        for btn in (self._inject_btn,self._add_btn,self._stop_btn,self._recover_btn):
             footer.addWidget(btn,1)
         layout.addLayout(footer)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        compact=self.width()<362
+        self._inject_btn.setText("单条" if compact else "单条注入")
+        self._add_btn.setText("入队" if compact else "加入队列")
+        self._stop_btn.setText("停止" if compact else "停止选中")
+        self._recover_btn.setText("全恢复" if compact else "全部恢复")
 
     def _trigger_changed(self):
         timed=self._selected_trigger_mode()==TriggerMode.TIMED

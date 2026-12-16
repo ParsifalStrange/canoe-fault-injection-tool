@@ -21,7 +21,7 @@ class ConnectionPanel(QWidget):
         row.setSpacing(7)
         self.mark=QLabel()
         self.mark.setPixmap(QIcon(ICON).pixmap(30,30))
-        self.brand=QLabel("故障注入  2.1")
+        self.brand=QLabel("故障注入  2.2")
         self.brand.setProperty("title",True)
         self._cfg_edit=QLineEdit(str(DEMO_CFG))
         self._cfg_edit.setPlaceholderText("选择工程 (.cfg)")

@@ -27,6 +27,7 @@ from .models import (
     ValueKind,
 )
 from .timeline import Timeline
+from .manual_queue import ManualTimeline
 from .validators import check_signal_value, ensure_required
 
 ACK_POLL_INTERVAL_MS = 50
@@ -102,6 +103,8 @@ class FaultService:
         self._running = False
         self._last_message = ""
         self._plan = None
+        self._stopping_ids = set()
+        self._recover_pending = False
         self._on_state: Callable[[ServiceState], None] | None = None
 
     def set_dbc_model(self, dbc: DbcModel | None) -> None:
@@ -161,7 +164,7 @@ class FaultService:
         self._watchdog.start()
 
     def stop_worker(self) -> None:
-        self.cancel_plan()
+        self.cancel_plan("关闭后台执行通道")
         with self._lock:
             self._running = False
         self._watchdog_stop.set()
@@ -185,6 +188,9 @@ class FaultService:
     def _handle_disconnect(self) -> None:
         """断连时：活动故障标 unknown，并清空排队中的命令。"""
         drained = self._drain_queue()
+        with self._lock:
+            self._recover_pending=False
+            self._stopping_ids.clear()
         self._mark_all_unknown("CANoe 已断开，活动故障状态不可信")
         if drained:
             self._log(f"断连：已丢弃 {drained} 条排队中的命令")
@@ -215,11 +221,15 @@ class FaultService:
         """
         if not self._running:
             raise FaultError("后台执行通道未运行，请重新连接")
+        if self._recover_pending:
+            raise FaultError("正在恢复，完成后可再次注入")
         if self.plan_running and (req.bus.casefold(),req.message_name,req.signal_name,req.fault_type) in self._plan.targets:
             raise FaultError("此信号正在按用例执行。结束用例后可手动更新该信号。")
         self._validate(req)
         active = self._active_signal(req)
         fault_id = (active.fault_id if active else req.fault_id) or uuid.uuid4().hex[:12]
+        self._log(f"单条请求 {fault_id} {req.bus} {req.message_name}.{req.signal_name or req.fault_type.value} "
+                  f"值={req.value} 触发={req.trigger_mode.value} 时长={req.duration_ms} 预演={req.dry_run}")
         self._queue.put(_Command(kind="inject", req=req, fault_id=fault_id))
         self._emit()
         return fault_id
@@ -279,17 +289,36 @@ class FaultService:
         """批量提交故障注入，返回 fault_id 列表（失败即抛错，fail-fast）。"""
         return [self.submit(req) for req in reqs]
 
-    def stop(self, fault_id: str) -> None:
-        if self.plan_running and any(s.fid==fault_id for s in self._plan.steps):
-            self.cancel_plan()
-            return
-        self._queue.put(_Command(kind="stop", fault_id=fault_id))
-        self._emit()
+    @property
+    def pending_work(self):
+        return bool(self.plan_running or self._recover_pending or self._queue.unfinished_tasks)
 
-    def recover_all(self) -> None:
-        self.cancel_plan()
-        self._queue.put(_Command(kind="recover_all"))
+    def stop(self, fault_id: str) -> bool:
+        if self.plan_running and any(s.fid==fault_id for s in self._plan.steps):
+            self.cancel_plan("停止选中故障")
+            return True
+        with self._lock:
+            if self._recover_pending or fault_id in self._stopping_ids:
+                return False
+            self._stopping_ids.add(fault_id)
+            self._log(f"停止选中请求：{fault_id}")
+            self._queue.put(_Command(kind="stop", fault_id=fault_id,
+                                     expected_active=self._active.get(fault_id)))
         self._emit()
+        return True
+
+    def recover_all(self, reason="全部恢复") -> bool:
+        with self._lock:
+            if self._recover_pending:
+                return False
+            if not self._running:
+                raise FaultError("后台执行通道未运行，恢复未提交")
+            self._recover_pending=True
+            self.cancel_plan(reason)
+            self._log(f"提交恢复请求：{reason}，当前活动 {len(self._active)} 项")
+            self._queue.put(_Command(kind="recover_all"))
+        self._emit()
+        return True
 
     def submit_stop(self, fault_id: str) -> None:
         self.stop(fault_id)
@@ -326,24 +355,28 @@ class FaultService:
     def plan_running(self):
         return self._plan is not None and not self._plan.done
 
-    def start_plan(self, steps):
+    def start_plan(self, steps, *, manual=False):
         if self.plan_running:
             raise FaultError("已有用例在执行")
         if not self._running:
             raise FaultError("请先连接 CANoe")
-        plan = Timeline(steps)
+        if self.pending_work or self._stopping_ids:
+            raise FaultError("上一条命令尚未完成，请稍后开始")
+        plan = ManualTimeline(steps) if manual else Timeline(steps)
         for step in plan.steps:
             try:
                 self._validate(step.req)
             except (ValueError,FaultError) as exc:
                 raise FaultError(f"{step.source}：{exc}") from exc
+        self._log(f"[{plan.run_id}] 启动{plan.mode}，共 {len(steps)} 项")
         self._plan = plan
         self._queue.put(_Command("wake"))
         return plan
 
-    def cancel_plan(self):
+    def cancel_plan(self, reason="结束并恢复"):
         if self.plan_running:
-            self._plan.cancel.set()
+            self._log(f"[{self._plan.run_id}] 结束请求：{reason}")
+            self._plan.request_cancel(reason)
             self._queue.put(_Command("wake"))
 
     def _plan_groups(self, rows):
@@ -417,6 +450,8 @@ class FaultService:
                 break
             if cmd.kind=="wake":
                 self._queue.task_done()
+                if not self.plan_running:
+                    self._emit()
                 continue
             try:
                 self._execute(cmd)
@@ -425,11 +460,19 @@ class FaultService:
                 if cmd.kind == "recover_all":
                     self._mark_all_error(f"recover_all 失败：{exc}")
                 else:
-                    self._mark_all_unknown(f"指令执行失败：{exc}")
+                    with self._lock:
+                        if cmd.fault_id in self._active:
+                            self._active[cmd.fault_id].status = (FaultStatus.ERROR if cmd.kind=="stop" else FaultStatus.UNKNOWN)
+                    self._set_message(f"指令执行失败（{cmd.kind} {cmd.fault_id}）：{exc}")
             except Exception as exc:  # noqa: BLE001 - 保证循环不中断
                 self._set_message(f"执行失败：{exc}")
             finally:
-                self._queue.task_done()
+                with self._lock:
+                    if cmd.kind=="stop":
+                        self._stopping_ids.discard(cmd.fault_id)
+                    elif cmd.kind=="recover_all":
+                        self._recover_pending=False
+                    self._queue.task_done()
                 self._emit()
 
     def _execute(self, cmd: _Command) -> None:
@@ -442,6 +485,8 @@ class FaultService:
         if cmd.kind == "inject":
             self._execute_inject(cmd)
         elif cmd.kind == "stop":
+            if cmd.fault_id not in self._active:
+                return
             if cmd.expected_active is not None:
                 with self._lock:
                     if self._active.get(cmd.fault_id) is not cmd.expected_active:
@@ -613,7 +658,10 @@ class FaultService:
             self._client.apply_verified_signal(req, None, restore=original)
             del self._verified_signals[fault_id]
             self._remove_active(fault_id)
-            self._set_message(f"{req.message_name}.{req.signal_name} 已恢复：{fault_id}")
+            if (req.message_name,req.signal_name)==("LockingState","LockState") and original[0]==("testNS","LockRq"):
+                self._set_message(f"门锁输入 LockRequest 已恢复为 {original[2]}，LockState 由工程逻辑决定：{fault_id}")
+            else:
+                self._set_message(f"{req.message_name}.{req.signal_name} 已恢复：{fault_id}")
             return
         self._client.check_fi_ready()
         self._set_ack_sentinel(fault_id)
@@ -628,12 +676,16 @@ class FaultService:
             self._set_message(message)
 
     def _execute_recover_all(self) -> None:
-        for fault_id in tuple(self._verified_signals):
-            self._execute_stop(fault_id)
-        if self._demo_ignition_fault is not None:
-            self._restore_demo_ignition(self._demo_ignition_fault[0])
-        if self._demo_velocity_fault is not None:
-            self._restore_demo_velocity(self._demo_velocity_fault[0])
+        problems=[]
+        controlled=[entry[0] for entry in (self._demo_velocity_fault,self._demo_ignition_fault) if entry]
+        controlled.extend(self._verified_signals)
+        for fault_id in controlled:
+            try:
+                self._execute_stop(fault_id)
+            except Exception as exc:
+                problems.append(f"{fault_id} {exc}")
+        if problems:
+            raise CanoeError("以下故障恢复未确认："+"；".join(problems))
         if getattr(self._client, "uses_verified_signal_override", False) is True and not self.list_active():
             self._set_message("全部故障已恢复")
             return
@@ -751,7 +803,10 @@ class FaultService:
         def _recover() -> None:
             time.sleep(duration_ms / 1000.0)
             with self._lock:
-                if self._active.get(fault_id) is expected:
+                if (self._running and self._active.get(fault_id) is expected
+                        and not self._recover_pending and fault_id not in self._stopping_ids):
+                    self._stopping_ids.add(fault_id)
+                    self._log(f"定时时长 {duration_ms} ms 已到，恢复 {fault_id}")
                     self._queue.put(_Command(kind="stop", fault_id=fault_id, expected_active=expected))
         threading.Thread(target=_recover, daemon=True).start()
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
 from dataclasses import replace
 from .models import TriggerMode, FaultStatus, FaultType
@@ -13,7 +14,7 @@ class Timeline:
         if not steps:
             raise ValueError("请先导入用例")
         self.steps = [replace(s, req=replace(s.req, fault_id="", duration_ms=None, trigger_mode=TriggerMode.IMMEDIATE),
-                              status="待执行", actual_ms=None, fid="", detail="") for s in steps]
+                              status="待执行", actual_ms=None, fid="", detail="", confirmed_ms=None) for s in steps]
         events = defaultdict(lambda: ([],[]))
         for s in self.steps:
             if s.req.dry_run or s.start_ms < 0 or (s.duration_ms is not None and s.duration_ms <= 0):
@@ -25,11 +26,19 @@ class Timeline:
         self.live = {}
         self.targets = {s.target for s in steps}
         self.cancel = threading.Event()
+        self.run_id = uuid.uuid4().hex[:8]
+        self.stop_reason = ""
+        self.mode = "导入用例"
         self.origin = None
         self.last_poll = 0.0
         self.misses = 0
         self.done = False
         self.error = ""
+
+    def request_cancel(self, reason):
+        if not self.cancel.is_set():
+            self.stop_reason = reason
+            self.cancel.set()
 
     def wait(self):
         if self.cancel.is_set() or self.origin is None:
@@ -39,6 +48,21 @@ class Timeline:
     def elapsed(self):
         return round((time.monotonic()-self.origin)*1000)
 
+    def _check_live(self,service,check_values=True):
+        if time.monotonic()-self.last_poll < .25:
+            return
+        if not service._client.is_measurement_running():
+            raise RuntimeError("测量已停止或连接不可用")
+        if self.live and check_values and hasattr(service._client,"verify_held"):
+            reqs = [s.req for s in self.live.values() if s.req.signal_name]
+            differences = service._client.verify_held(reqs) if reqs else []
+            self.misses = self.misses+1 if differences else 0
+            if differences:
+                service._log(f"[{self.run_id}] 保持读回第 {self.misses} 次不符："+"、".join(differences))
+            if self.misses>=2:
+                raise RuntimeError("保持期间连续读回不符，可能被其他发送节点覆盖："+"、".join(differences))
+        self.last_poll=time.monotonic()
+
     def advance(self, service):
         if self.origin is None:
             self.origin = time.monotonic()
@@ -46,17 +70,7 @@ class Timeline:
             if self.cancel.is_set():
                 self.finish(service, cancelled=True)
                 return
-            if time.monotonic()-self.last_poll >= 0.25:
-                if not service._client.is_measurement_running():
-                    raise RuntimeError("测量已停止或连接不可用")
-                if (self.live and hasattr(service._client,"verify_held")
-                    and (not self.events or self.events[0][0] - self.elapsed()>200)):
-                    reqs = [s.req for s in self.live.values() if s.req.signal_name]
-                    mismatches = service._client.verify_held(reqs) if reqs else []
-                    self.misses = self.misses+1 if mismatches else 0
-                    if self.misses>=2:
-                        raise RuntimeError("保持期间连续读回不符，可能被其他发送节点覆盖："+"、".join(mismatches))
-                self.last_poll = time.monotonic()
+            self._check_live(service,not self.events or self.events[0][0]-self.elapsed()>200)
             if not self.events or time.monotonic() < self.origin + self.events[0][0]/1000:
                 return
             _, (starts, ends) = self.events.popleft()
@@ -86,7 +100,7 @@ class Timeline:
                         s.fid = fid
                         self.live[s.target] = s
                         s.status = "保持中" if s.end_ms is None else "执行中"
-                        service._log(f"用例 +{instant} ms  {s.req.bus} {s.req.message_name}.{s.req.signal_name} = {s.req.value} 已确认")
+                        service._log(f"[{self.run_id}] 用例 +{instant} ms  {s.req.bus} {s.req.message_name}.{s.req.signal_name} = {s.req.value} 已确认")
                     if any(s.end_ms is not None and self.elapsed() > s.end_ms+20 for s in group):
                         raise RuntimeError(f"{group[0].source} 确认耗时超过本段计划，请检查报文周期或延长时长")
             if self.cancel.is_set() or (not self.events and not self.live):
@@ -137,5 +151,14 @@ class Timeline:
                 s.detail = error
         self.error = error
         self.done = True
-        service._set_message("用例中止：" + error if error else "用例已结束，本用例的故障已恢复")
+        reason=self.stop_reason if cancelled else "计划执行完毕"
+        confirmed=sum(1 for row in self.steps if row.fid)
+        elapsed=self.elapsed() if self.origin is not None else 0
+        detail=f"[{self.run_id}] {self.mode} 已确认 {confirmed}/{len(self.steps)}，耗时 {elapsed} ms"
+        if error:
+            self.stop_reason=(self.stop_reason+"，" if self.stop_reason else "")+error
+            service._set_message(f"{detail}，用例中止：{self.stop_reason}")
+        else:
+            self.stop_reason=reason or "取消请求"
+            service._set_message(f"{detail}，用例已结束，原因：{self.stop_reason}。本次输入已恢复")
         service._emit()
