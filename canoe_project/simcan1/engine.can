@@ -1,0 +1,28 @@
+/*@!Encoding:936*/
+includes
+{
+  
+}
+
+variables
+{
+ //The following three messages are defined for transmission
+ message EngineStatus EngineStat;
+ message LockingRq LkCtrlRq;
+ message WindowRq WindowCtrl;
+ //The following timer is for simulating the cyclic message transmission
+ msTimer msTimer_EngineStatus;
+}
+
+on start
+{
+  setTimerCyclic(msTimer_EngineStatus,100);
+}
+
+on timer msTimer_EngineStatus
+{
+ EngineStat.Velocity = @sysvar::testNS::Velocity;
+ EngineStat.IgnitionStatus = @sysvar::testNS::IgnitionStart;
+ output(EngineStat);
+}
+

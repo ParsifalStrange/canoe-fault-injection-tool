@@ -1,0 +1,115 @@
+/*==============================================================================
+ * FaultInjection.can —— 故障注入 CAPL 执行库（参考实现）
+ *
+ * 运行前提：在 CANoe 工程中预定义系统变量命名空间 FI，变量如下：
+ *   FI::Command          (string)  inject / stop / recover_all
+ *   FI::FaultId          (string)  故障唯一 ID
+ *   FI::FaultType        (string)  signal_override / cycle_time_change /
+ *                                  message_drop / checksum_disturb / counter_disturb
+ *   FI::Bus              (string)  总线名（如 CAN1 / CAN2）
+ *   FI::Message          (string)  报文名
+ *   FI::Signal           (string)  信号名
+ *   FI::Value            (string)  故障值（字符串传递，CAPL 侧解析）
+ *   FI::DisturbanceMode  (int)     干扰模式：0=固定值 1=冻结 2=随机 3=偏移
+ *   FI::DisturbanceCount (int)     干扰次数，-1 表示无限
+ *   FI::Ack              (string)  回写：ok:<faultId> / err:<reason>
+ *   FI::ActiveList       (string)  活动故障 ID 列表（逗号分隔）
+ *
+ * 说明：ILNodeDisturbChecksum / ILNodeDisturbCounter 仅对分配了交互层(IL)的
+ * 仿真节点有效，且并非所有 OEM 插件都支持，需在阶段 0 可行性验证中确认。
+ *============================================================================*/
+
+
+/*----------------------------------------------------------------------------
+ * 命令分发入口
+ *--------------------------------------------------------------------------*/
+on sysvar FI::Command
+{
+  char cmd[32];
+  snprintf(cmd, elcount(cmd), "%s", @FI::Command);
+
+  if (strncmp(cmd, "inject", 6) == 0)
+  {
+    char faultType[64];
+    snprintf(faultType, elcount(faultType), "%s", @FI::FaultType);
+
+    if (strncmp(faultType, "signal_override", 15) == 0)
+      FI_InjectSignalOverride(@FI::Bus, @FI::Message, @FI::Signal, @FI::Value);
+    else if (strncmp(faultType, "cycle_time_change", 17) == 0)
+      FI_InjectCycleChange(@FI::Bus, @FI::Message, atol(@FI::Value));
+    else if (strncmp(faultType, "message_drop", 12) == 0)
+      FI_InjectMessageDrop(@FI::Bus, @FI::Message);
+    else if (strncmp(faultType, "checksum_disturb", 16) == 0)
+      FI_InjectChecksumDisturb(@FI::Bus, @FI::Message, @FI::DisturbanceMode, @FI::DisturbanceCount);
+    else if (strncmp(faultType, "counter_disturb", 15) == 0)
+      FI_InjectCounterDisturb(@FI::Bus, @FI::Message, @FI::DisturbanceMode, @FI::DisturbanceCount);
+    else
+    {
+      @FI::Ack = "err:unknown_fault_type";
+      return;
+    }
+
+    @FI::Ack = "ok:" + @FI::FaultId;
+  }
+  else if (strncmp(cmd, "stop", 4) == 0)
+  {
+    FI_StopFault(@FI::FaultId);
+    @FI::Ack = "ok:stop:" + @FI::FaultId;
+  }
+  else if (strncmp(cmd, "recover_all", 11) == 0)
+  {
+    FI_RecoverAll();
+    @FI::Ack = "ok:recover_all";
+  }
+}
+
+
+/*----------------------------------------------------------------------------
+ * 故障执行函数（按需实现具体逻辑）
+ *--------------------------------------------------------------------------*/
+
+/* 信号值篡改：在发送回调(OnGlobalTimeSendPrepare / on message)中覆写信号值。
+ * 仅对由本工程 CAPL/IL 节点发送的报文生效。 */
+void FI_InjectSignalOverride(char bus[], char msgName[], char sigName[], char value[])
+{
+  write("FI_InjectSignalOverride[%s]: %s.%s = %s", bus, msgName, sigName, value);
+}
+
+/* 周期修改：仅对使用 IL 的报文有效。恢复时调用 ILFaultInjectionResetMsgCycleTime。 */
+void FI_InjectCycleChange(char bus[], char msgName[], long newCycleMs)
+{
+  /* ILFaultInjectionSetMsgCycleTime(msg, newCycleMs); */
+  write("FI_InjectCycleChange[%s]: %s -> %d ms", bus, msgName, newCycleMs);
+}
+
+/* 暂停/停止发送：在发送回调中返回 0 阻断发送，或设置极大周期值。 */
+void FI_InjectMessageDrop(char bus[], char msgName[])
+{
+  write("FI_InjectMessageDrop[%s]: %s", bus, msgName);
+}
+
+/* 校验和干扰：ILNodeDisturbChecksum(msg, "", checksumType, mode, count, value)。 */
+void FI_InjectChecksumDisturb(char bus[], char msgName[], long mode, long count)
+{
+  /* ILNodeDisturbChecksum(msg, "", eCHKSUM_CRC, mode, count, 0); */
+  write("FI_InjectChecksumDisturb[%s]: %s mode=%d count=%d", bus, msgName, mode, count);
+}
+
+/* 计数器干扰：ILNodeDisturbCounter(msg, counterType, mode, count, value)。 */
+void FI_InjectCounterDisturb(char bus[], char msgName[], long mode, long count)
+{
+  /* ILNodeDisturbCounter(msg, eCOUNTER_ALIVE, mode, count, 0); */
+  write("FI_InjectCounterDisturb[%s]: %s mode=%d count=%d", bus, msgName, mode, count);
+}
+
+/* 停止单个故障 */
+void FI_StopFault(char faultId[])
+{
+  write("FI_StopFault: %s", faultId);
+}
+
+/* 全部恢复：复位所有干扰 */
+void FI_RecoverAll()
+{
+  write("FI_RecoverAll");
+}

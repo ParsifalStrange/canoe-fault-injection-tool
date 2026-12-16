@@ -1,0 +1,11 @@
+# Preserve historical files byte for byte. DBC rule identities use SHA-256.
+* -text
+*.md text eol=lf
+*.png binary
+*.ico binary
+*.stcfg binary
+*.cfg binary
+*.xvp binary
+*.dbc linguist-language=Text
+*.can linguist-language=C
+tests/** linguist-detectable=true

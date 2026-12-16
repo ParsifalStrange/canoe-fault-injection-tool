@@ -1,0 +1,773 @@
+"""故障编排服务：串行命令队列 + Ack 轮询 + 超时降级。
+
+- 所有 COM 调用都必须通过 Worker 线程执行，本类仅提供纯逻辑与阻塞调用，
+  由上层 Worker 决定线程模型（见 ``app/workers``）。
+- 支持 dry-run：只产出 CAPL 指令字符串，不真正写 CANoe。
+"""
+from __future__ import annotations
+
+import dataclasses
+from decimal import Decimal, InvalidOperation
+import queue
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Callable
+
+from .canoe_client import CanoeClient, CanoeError
+from .dbc_model import DbcModel
+from .models import (
+    ActiveFault,
+    FaultRequest,
+    FaultStatus,
+    FaultType,
+    TriggerMode,
+    ValueKind,
+)
+from .timeline import Timeline
+from .validators import check_signal_value, ensure_required
+
+ACK_POLL_INTERVAL_MS = 50
+
+
+class FaultError(RuntimeError):
+    """故障注入业务异常（校验失败 / 执行失败）。"""
+
+
+def _min_ack_timeout(duration_ms: int | None) -> int:
+    """超时降级策略：定时故障按剩余时长截断，最长 3000ms，最短 500ms。
+
+    - duration_ms 为空 -> 3000ms；
+    - 否则 `max(500, min(duration_ms, 3000))`，避免短故障因 Ack 稍慢而误报超时。
+    """
+    if not duration_ms:
+        return 3000
+    return max(500, min(int(duration_ms), 3000))
+
+
+@dataclass
+class _Command:
+    """一条待执行的 CAPL 指令。"""
+
+    kind: str  # inject / stop / recover_all
+    req: FaultRequest | None = None
+    fault_id: str | None = None
+    expected_active: ActiveFault | None = None
+
+
+@dataclass
+class ServiceState:
+    """与 UI 交互的纯数据快照，便于 Worker 通过 Qt signal 回传。"""
+
+    active: list[ActiveFault] = field(default_factory=list)
+    connected: bool = False
+    running: bool = False
+    queue_depth: int = 0
+    last_message: str = ""
+    plan: object = None
+    rows: tuple = ()
+    plan_running: bool = False
+    plan_origin: float | None = None
+
+
+class FaultService:
+    """故障注入业务编排核心。
+
+    串行执行所有指令：同一时刻只处理一条命令，Ack 通过 CAPL 回写
+    ``FI::Ack``（格式 ``ok:<faultId>`` / ``err:<faultId>:<code>``）。
+    """
+
+    def __init__(
+        self,
+        client: CanoeClient,
+        dbc: DbcModel | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> None:
+        self._client = client
+        self._dbc = dbc
+        self._log = log or (lambda msg: None)
+        self._queue: "queue.Queue[_Command | None]" = queue.Queue()
+        self._active: dict[str, ActiveFault] = {}
+        self._verified_signals: dict[str, tuple[FaultRequest, tuple]] = {}
+        self._demo_velocity_fault: tuple[str, int] | None = None
+        self._demo_ignition_fault: tuple[str, int] | None = None
+        self._requests: dict[str, FaultRequest] = {}  # 供 replay 重建请求
+        self._lock = threading.RLock()
+        self._worker: threading.Thread | None = None
+        self._watchdog: threading.Thread | None = None
+        self._watchdog_stop = threading.Event()
+        self._was_disconnected = False
+        self._running = False
+        self._last_message = ""
+        self._plan = None
+        self._on_state: Callable[[ServiceState], None] | None = None
+
+    def set_dbc_model(self, dbc: DbcModel | None) -> None:
+        self._dbc = dbc
+
+    # ------------------------------------------------------------------
+    # 状态回调（供 Worker 桥接到 Qt signal）
+    # ------------------------------------------------------------------
+    def set_state_callback(self, cb: Callable[[ServiceState], None]) -> None:
+        self._on_state = cb
+
+    def snapshot(self) -> ServiceState:
+        connected = self._client.is_connected()
+        running = self._client.is_measurement_running()
+        with self._lock:
+            return ServiceState(
+                active=list(self._active.values()),
+                connected=connected,
+                running=running,
+                queue_depth=self._queue.qsize(),
+                last_message=self._last_message,
+                plan=self._plan,
+                rows=tuple(dataclasses.replace(s) for s in self._plan.steps) if self._plan else (),
+                plan_running=self.plan_running,
+                plan_origin=self._plan.origin if self._plan else None,
+            )
+
+    def _set_message(self, msg: str) -> None:
+        self._last_message = msg
+        self._log(msg)
+
+    def _emit(self) -> None:
+        if self._on_state:
+            try:
+                self._on_state(self.snapshot())
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # 生命周期
+    # ------------------------------------------------------------------
+    def start_worker(self) -> None:
+        """启动后台线程串行消费命令队列。"""
+        with self._lock:
+            if self._running:
+                return
+            context_factory = self._client.worker_context_factory()
+            self._running = True
+        self._worker = threading.Thread(
+            target=self._run_consumer, args=(context_factory,), name="FaultServiceWorker", daemon=True
+        )
+        self._worker.start()
+        self._watchdog_stop.clear()
+        self._watchdog = threading.Thread(
+            target=self._watchdog_loop, name="FaultServiceWatchdog", daemon=True
+        )
+        self._watchdog.start()
+
+    def stop_worker(self) -> None:
+        self.cancel_plan()
+        with self._lock:
+            self._running = False
+        self._watchdog_stop.set()
+        self._queue.put(None)
+
+    def _watchdog_loop(self) -> None:
+        """断连检测：周期性检查连接状态，断连时标记活动故障并清空队列。
+
+        仅在「已连接 -> 断连」的跳变沿触发一次，避免每秒重复写日志。
+        """
+        while not self._watchdog_stop.is_set():
+            try:
+                connected = self._client.is_connected()
+            except Exception:
+                connected = False
+            if not connected and not self._was_disconnected:
+                self._handle_disconnect()
+            self._was_disconnected = not connected
+            self._watchdog_stop.wait(1.0)
+
+    def _handle_disconnect(self) -> None:
+        """断连时：活动故障标 unknown，并清空排队中的命令。"""
+        drained = self._drain_queue()
+        self._mark_all_unknown("CANoe 已断开，活动故障状态不可信")
+        if drained:
+            self._log(f"断连：已丢弃 {drained} 条排队中的命令")
+        self._emit()
+
+    def _drain_queue(self) -> int:
+        """丢弃队列中尚未执行的命令，返回丢弃条数（保留停止哨兵 None）。"""
+        drained = 0
+        while True:
+            try:
+                item = self._queue.get_nowait()
+            except queue.Empty:
+                return drained
+            if item is None:
+                self._queue.put(item)  # 保留停止哨兵
+                return drained
+            self._queue.task_done()
+            drained += 1
+
+    # ------------------------------------------------------------------
+    # 对外操作（线程安全，入队）
+    # ------------------------------------------------------------------
+    def submit(self, req: FaultRequest) -> str:
+        """入队一条故障注入命令，返回分配的 fault_id（异步执行）。
+
+        入队前做同步校验（字段、连接、测量状态、信号存在性、fault_id 重复），
+        校验失败抛 FaultError；实际注入由 Worker 线程异步执行。
+        """
+        if not self._running:
+            raise FaultError("后台执行通道未运行，请重新连接")
+        if self.plan_running and (req.bus.casefold(),req.message_name,req.signal_name,req.fault_type) in self._plan.targets:
+            raise FaultError("此信号正在按用例执行。结束用例后可手动更新该信号。")
+        self._validate(req)
+        active = self._active_signal(req)
+        fault_id = (active.fault_id if active else req.fault_id) or uuid.uuid4().hex[:12]
+        self._queue.put(_Command(kind="inject", req=req, fault_id=fault_id))
+        self._emit()
+        return fault_id
+
+    def _validate(self, req: FaultRequest) -> None:
+        try:
+            ensure_required(req)
+        except ValueError as exc:
+            raise FaultError(str(exc)) from exc
+        if not self._client.is_connected():
+            raise FaultError("CANoe 未连接")
+        if not self._client.is_measurement_running():
+            raise FaultError("CANoe 未在测量中")
+        if (not req.dry_run and req.fault_type != FaultType.SIGNAL_OVERRIDE
+                and getattr(self._client, "uses_verified_signal_override", False) is True):
+            try:
+                self._client.check_fi_ready()
+            except CanoeError as exc:
+                raise FaultError(str(exc)) from exc
+        if self._is_demo_velocity(req):
+            self._demo_speed(req, req.value)
+        if self._is_demo_signal(req, "IgnitionStatus"):
+            self._demo_ignition_value(req.value)
+        if req.fault_id:
+            active = self._active_signal(req)
+            with self._lock:
+                if req.fault_id in self._active and active is not self._active[req.fault_id]:
+                    raise FaultError(f"fault_id 重复：{req.fault_id}")
+        if req.fault_type == FaultType.SIGNAL_OVERRIDE and self._dbc:
+            if self._dbc.get_signal(req.message_name or "", req.signal_name or "") is None:
+                raise FaultError(
+                    f"信号不存在：{req.message_name}.{req.signal_name}"
+                )
+            warning = check_signal_value(
+                self._dbc,
+                req.message_name or "",
+                req.signal_name or "",
+                req.value,
+                req.value_kind,
+            )
+            if warning:
+                self._log(warning)
+
+    def inject(self, req: FaultRequest) -> str:
+        """submit 的别名，兼容早期调用方。"""
+        return self.submit(req)
+
+    def replay(self, fault_id: str) -> str:
+        """重放一条已注入（或曾经注入）的故障，返回新的 fault_id。"""
+        with self._lock:
+            req = self._requests.get(fault_id)
+        if req is None:
+            raise FaultError(f"找不到可重放的故障：{fault_id}")
+        return self.submit(dataclasses.replace(req, fault_id=""))
+
+    def batch_submit(self, reqs: list[FaultRequest]) -> list[str]:
+        """批量提交故障注入，返回 fault_id 列表（失败即抛错，fail-fast）。"""
+        return [self.submit(req) for req in reqs]
+
+    def stop(self, fault_id: str) -> None:
+        if self.plan_running and any(s.fid==fault_id for s in self._plan.steps):
+            self.cancel_plan()
+            return
+        self._queue.put(_Command(kind="stop", fault_id=fault_id))
+        self._emit()
+
+    def recover_all(self) -> None:
+        self.cancel_plan()
+        self._queue.put(_Command(kind="recover_all"))
+        self._emit()
+
+    def submit_stop(self, fault_id: str) -> None:
+        self.stop(fault_id)
+
+    def submit_recover_all(self) -> None:
+        self.recover_all()
+
+    def reset(self) -> None:
+        """清空活动表、请求记录与队列（测量停止后调用）。"""
+        with self._lock:
+            self._active.clear()
+            self._requests.clear()
+            self._verified_signals.clear()
+            self._demo_velocity_fault = None
+            self._demo_ignition_fault = None
+            self._last_message = "活动故障表已清空"
+        self._log(self._last_message)
+        self._emit()
+
+    # ------------------------------------------------------------------
+    # 命令消费循环
+    # ------------------------------------------------------------------
+    def _run_consumer(self, context_factory) -> None:
+        try:
+            with context_factory():
+                self._consume()
+        except Exception as exc:
+            with self._lock:
+                self._running = False
+            self._mark_all_unknown(f"后台 CANoe 通道无法运行：{exc}")
+            self._emit()
+
+    @property
+    def plan_running(self):
+        return self._plan is not None and not self._plan.done
+
+    def start_plan(self, steps):
+        if self.plan_running:
+            raise FaultError("已有用例在执行")
+        if not self._running:
+            raise FaultError("请先连接 CANoe")
+        plan = Timeline(steps)
+        for step in plan.steps:
+            try:
+                self._validate(step.req)
+            except (ValueError,FaultError) as exc:
+                raise FaultError(f"{step.source}：{exc}") from exc
+        self._plan = plan
+        self._queue.put(_Command("wake"))
+        return plan
+
+    def cancel_plan(self):
+        if self.plan_running:
+            self._plan.cancel.set()
+            self._queue.put(_Command("wake"))
+
+    def _plan_groups(self, rows):
+        grouped = {}
+        for i,s in enumerate(rows):
+            req = s.req
+            k = i
+            if (req.fault_type == FaultType.SIGNAL_OVERRIDE
+                and getattr(self._client,"uses_verified_signal_override",False) is True
+                and self._client.latch_for(req)):
+                k = (req.bus,req.message_name)
+            grouped.setdefault(k,[]).append(s)
+        return list(grouped.values())
+
+    def _apply_steps(self, rows):
+        if len(rows)==1:
+            req = rows[0].req
+            previous = self._active_signal(req)
+            fid = previous.fault_id if previous else uuid.uuid4().hex[:12]
+            self._execute_inject(_Command("inject",req,fid))
+            with self._lock:
+                current = self._active.get(fid)
+            if current is None or current is previous:
+                raise FaultError(self._last_message or "写入未确认")
+            return [fid]
+        ids = [(a.fault_id if (a:=self._active_signal(s.req)) else uuid.uuid4().hex[:12]) for s in rows]
+        previous = self._client.write_latched([(s.req,s.req.value,None) for s in rows])
+        for fid, s, baseline in zip(ids,rows,previous,strict=True):
+            self._verified_signals.setdefault(fid,(s.req,baseline))
+            self._register_active(s.req,fid,s.req.value)
+        return ids
+
+    def _release_steps(self, rows):
+        if len(rows)==1:
+            fid = rows[0].fid
+            self._execute_stop(fid)
+            if fid in self._active:
+                raise FaultError(self._last_message or "恢复未确认")
+            return
+        self._client.write_latched([(s.req,None,self._verified_signals[s.fid][1]) for s in rows])
+        for s in rows:
+            del self._verified_signals[s.fid]
+            self._remove_active(s.fid)
+
+    def _consume(self) -> None:
+        while True:
+            if self.plan_running:
+                self._plan.advance(self)
+            try:
+                cmd = self._queue.get(timeout=self._plan.wait() if self.plan_running else None)
+            except queue.Empty:
+                continue
+            if cmd is None:
+                if self.plan_running:
+                    self._plan.finish(self,cancelled=True)
+                self._queue.task_done()
+                break
+            if cmd.kind=="wake":
+                self._queue.task_done()
+                continue
+            try:
+                self._execute(cmd)
+            except CanoeError as exc:
+                # COM 写失败：recover_all 失败保留活动表并标 error，其余标 unknown
+                if cmd.kind == "recover_all":
+                    self._mark_all_error(f"recover_all 失败：{exc}")
+                else:
+                    self._mark_all_unknown(f"指令执行失败：{exc}")
+            except Exception as exc:  # noqa: BLE001 - 保证循环不中断
+                self._set_message(f"执行失败：{exc}")
+            finally:
+                self._queue.task_done()
+                self._emit()
+
+    def _execute(self, cmd: _Command) -> None:
+        if not self._client.is_connected():
+            self._mark_all_unknown("CANoe 未连接，活动故障状态不可信")
+            raise CanoeError("CANoe 未连接")
+
+        if cmd.kind == "recover_all" and self.plan_running:
+            self._plan.finish(self,cancelled=True)
+        if cmd.kind == "inject":
+            self._execute_inject(cmd)
+        elif cmd.kind == "stop":
+            if cmd.expected_active is not None:
+                with self._lock:
+                    if self._active.get(cmd.fault_id) is not cmd.expected_active:
+                        return
+            self._execute_stop(cmd.fault_id or "")
+        elif cmd.kind == "recover_all":
+            self._execute_recover_all()
+
+    # ------------------------------------------------------------------
+    # 注入
+    # ------------------------------------------------------------------
+    def _execute_inject(self, cmd: _Command) -> None:
+        req = cmd.req
+        assert req is not None
+        fid = cmd.fault_id or ""
+        active = self._active_signal(req)
+        if active is not None:
+            fid = active.fault_id
+        dry_run = req.dry_run
+
+        resolved_value = self._resolve_value(req)
+
+        command_lines = self._build_command(req, fid, resolved_value)
+        if dry_run:
+            self._set_message("dry-run：" + "; ".join(command_lines))
+            return
+
+        if self._is_demo_velocity(req):
+            self._apply_demo_velocity(req, fid, resolved_value)
+            return
+        if self._is_demo_signal(req, "IgnitionStatus"):
+            value = self._demo_ignition_value(resolved_value)
+            previous = self._client.set_demo_ignition(value)
+            if self._demo_ignition_fault is not None:
+                previous = self._demo_ignition_fault[1]
+            self._demo_ignition_fault = (fid, previous)
+            self._register_active(req, fid, value)
+            if req.trigger_mode == TriggerMode.TIMED:
+                self._schedule_auto_recover(fid, req.duration_ms or 0)
+            self._set_message(f"EngineStatus.IgnitionStatus 已更新为 {value}，总线读回一致：{fid}")
+            return
+        if req.fault_type == FaultType.SIGNAL_OVERRIDE and getattr(self._client, "uses_verified_signal_override", False) is True:
+            occupied = tuple(
+                previous[0] for active_id, (_, previous) in self._verified_signals.items()
+                if active_id != fid and previous[0] is not None
+            )
+            previous = self._client.apply_verified_signal(req, resolved_value, occupied=occupied)
+            self._verified_signals.setdefault(fid, (req, previous))
+            self._register_active(req, fid, resolved_value)
+            if req.trigger_mode == TriggerMode.TIMED:
+                self._schedule_auto_recover(fid, req.duration_ms or 0)
+            self._set_message(f"{req.bus or 'CAN1'} {req.message_name}.{req.signal_name}={resolved_value}，总线读回一致：{fid}")
+            return
+        self._client.check_fi_ready()
+        self._set_ack_sentinel(fid)
+        self._client.write_sysvar("FI::FaultId", fid)
+        self._client.write_sysvar("FI::FaultType", req.fault_type.value)
+        self._client.write_sysvar("FI::Bus", req.bus or "CAN1")
+        self._client.write_sysvar("FI::Message", req.message_name or "")
+        self._client.write_sysvar("FI::Signal", req.signal_name or "")
+        self._client.write_sysvar("FI::Value", resolved_value)
+        self._client.write_sysvar("FI::DisturbanceMode", int(req.disturbance_mode or 0))
+        self._client.write_sysvar("FI::DisturbanceCount", int(req.disturbance_count or -1))
+        self._client.write_sysvar("FI::Command", "inject")
+
+        timeout_ms = _min_ack_timeout(req.duration_ms)
+        ack = self._wait_ack(fid, timeout_ms)
+        status, message = self._parse_ack(ack, fid)
+
+        if status == FaultStatus.OK:
+            self._register_active(req, fid, resolved_value)
+            if req.trigger_mode == TriggerMode.TIMED:
+                self._schedule_auto_recover(fid, req.duration_ms or 0)
+            self._set_message(f"{req.bus} {req.message_name}.{req.signal_name or req.fault_type.value}={resolved_value} 已确认：{fid}")
+        else:
+            self._set_message(message)
+
+    def _is_demo_velocity(self, req: FaultRequest) -> bool:
+        return self._is_demo_signal(req, "Velocity")
+
+    def _is_demo_signal(self, req: FaultRequest, signal: str) -> bool:
+        return (
+            self._client.supports_demo_velocity
+            and req.fault_type == FaultType.SIGNAL_OVERRIDE
+            and (req.bus or "CAN1").casefold() == "can1"
+            and req.message_name == "EngineStatus"
+            and req.signal_name == signal
+        )
+
+    @staticmethod
+    def _demo_ignition_value(value: Any) -> int:
+        try:
+            state = Decimal(str(value))
+            if state.is_finite() and state in (0, 1):
+                return int(state)
+        except InvalidOperation:
+            pass
+        raise FaultError("IgnitionStatus 需要 0（关闭）或 1（开启）")
+
+    def _restore_demo_ignition(self, fault_id: str) -> bool:
+        demo = self._demo_ignition_fault
+        if demo is None or demo[0] != fault_id:
+            return False
+        self._client.set_demo_ignition(demo[1])
+        self._demo_ignition_fault = None
+        self._remove_active(fault_id)
+        self._set_message(f"示例点火状态已恢复为 {demo[1]}：{fault_id}")
+        return True
+
+    def _demo_speed(self, req: FaultRequest, value: Any) -> int:
+        if req.value_kind != ValueKind.PHYSICAL:
+            raise FaultError("示例车速只支持物理值")
+        try:
+            speed = Decimal(str(value))
+            if not speed.is_finite() or speed != speed.to_integral_value():
+                raise InvalidOperation
+        except InvalidOperation:
+            raise FaultError("示例车速需要有限的整数物理值") from None
+        if not 0 <= speed <= 255:
+            raise FaultError("该报文使用无符号 8 位车速编码，只能发送 0–255。未发送故障值。")
+        if speed > 200 and not self._client.supports_demo_overrange:
+            raise FaultError("当前仿真副本无法表达该超限值，请重新连接示例工程")
+        return int(speed)
+
+    def _apply_demo_velocity(self, req: FaultRequest, fid: str, value: Any) -> None:
+        speed = self._demo_speed(req, value)
+        previous = self._client.set_demo_velocity(int(speed))
+        if self._demo_velocity_fault is not None:
+            previous = self._demo_velocity_fault[1]
+        self._demo_velocity_fault = (fid, previous)
+        self._register_active(req, fid, int(speed))
+        if req.trigger_mode == TriggerMode.TIMED:
+            self._schedule_auto_recover(fid, req.duration_ms or 0)
+        label = "示例超限车速" if speed > 200 else "示例车速"
+        self._set_message(f"CAN1 {label}已更新为 {speed}，总线读回一致：{fid}")
+
+    def _restore_demo_velocity(self, fid: str) -> bool:
+        demo = self._demo_velocity_fault
+        if demo is None or demo[0] != fid:
+            return False
+        self._client.set_demo_velocity(demo[1])
+        self._demo_velocity_fault = None
+        self._remove_active(fid)
+        self._set_message(f"示例仿真车速已恢复为 {demo[1]}：{fid}")
+        return True
+
+    def _resolve_value(self, req: FaultRequest) -> Any:
+        """决定传给 CAPL 的值（阶段 0 结论：方案 A，物理值直传）。
+
+        物理值（默认）与原始值（高级设置）均原样直传给 CAPL：
+        - 物理值 -> CAPL 用 ``setSignal`` 写入（factor/offset/mux/float 由
+          CANoe 信号服务器统一处理，见 docs/signal_encoding_decision.md）；
+        - 原始值 -> CAPL 按原始值写报文字节（方案 B 兜底，由用户在高级
+          设置中自行提供原始值，Python 不做二次转换）。
+        """
+        if req.value is None or str(req.value) == "":
+            return ""
+        return req.value
+
+    # ------------------------------------------------------------------
+    # 停止 / 恢复
+    # ------------------------------------------------------------------
+    def _execute_stop(self, fault_id: str) -> None:
+        if self._restore_demo_ignition(fault_id) or self._restore_demo_velocity(fault_id):
+            return
+        verified = self._verified_signals.get(fault_id)
+        if verified is not None:
+            req, original = verified
+            self._client.apply_verified_signal(req, None, restore=original)
+            del self._verified_signals[fault_id]
+            self._remove_active(fault_id)
+            self._set_message(f"{req.message_name}.{req.signal_name} 已恢复：{fault_id}")
+            return
+        self._client.check_fi_ready()
+        self._set_ack_sentinel(fault_id)
+        self._client.write_sysvar("FI::FaultId", fault_id)
+        self._client.write_sysvar("FI::Command", "stop")
+        ack = self._wait_ack(fault_id, 3000)
+        status, message = self._parse_ack(ack, fault_id)
+        if status == FaultStatus.OK:
+            self._remove_active(fault_id)
+            self._set_message(f"故障已恢复：{fault_id}")
+        else:
+            self._set_message(message)
+
+    def _execute_recover_all(self) -> None:
+        for fault_id in tuple(self._verified_signals):
+            self._execute_stop(fault_id)
+        if self._demo_ignition_fault is not None:
+            self._restore_demo_ignition(self._demo_ignition_fault[0])
+        if self._demo_velocity_fault is not None:
+            self._restore_demo_velocity(self._demo_velocity_fault[0])
+        if getattr(self._client, "uses_verified_signal_override", False) is True and not self.list_active():
+            self._set_message("全部故障已恢复")
+            return
+        self._client.check_fi_ready()
+        self._set_ack_sentinel("recover_all")
+        self._client.write_sysvar("FI::Command", "recover_all")
+        ack = self._wait_ack("recover_all", 3000)
+        status, message = self._parse_ack(ack, "recover_all")
+        if status == FaultStatus.OK:
+            with self._lock:
+                self._active.clear()
+            self._set_message("全部故障已恢复")
+        else:
+            self._mark_all_error(message)
+
+    # ------------------------------------------------------------------
+    # Ack 轮询（哨兵 + faultId 二次校验）
+    # ------------------------------------------------------------------
+    def _set_ack_sentinel(self, fault_id: str) -> None:
+        """写 Command 前将 Ack 置为哨兵值，防止读到上一次残留的 ok/err。"""
+        self._client.write_sysvar("FI::Ack", f"pending:{fault_id}")
+
+    def _wait_ack(self, fault_id: str, timeout_ms: int) -> str | None:
+        """轮询 FI::Ack 直到其变为非哨兵值或超时。
+
+        调用前需先通过 _set_ack_sentinel 写入 pending:<faultId>；
+        返回原始 ack 字符串；超时返回 None。
+        """
+        sentinel = f"pending:{fault_id}"
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        while time.monotonic() < deadline:
+            ack = self._client.read_sysvar("FI::Ack")
+            if ack:
+                ack = str(ack).strip()
+                if ack != sentinel and (ack == f"ok:{fault_id}" or ack == f"err:{fault_id}"
+                                       or ack.startswith(f"err:{fault_id}:")):
+                    return ack
+            time.sleep(ACK_POLL_INTERVAL_MS / 1000.0)
+        return None
+
+    @staticmethod
+    def _parse_ack(ack: str | None, fault_id: str) -> tuple[FaultStatus, str]:
+        if not ack:
+            return (
+                FaultStatus.TIMEOUT,
+                f"等待 Ack 超时（fault_id={fault_id}），未收到匹配回执，状态未确认。请检查工程 FI 处理器和回执编号",
+            )
+        if ack == f"ok:{fault_id}":
+            return FaultStatus.OK, ""
+        # err:<faultId>:<code>
+        parts = ack.split(":", 2)
+        code = parts[2] if len(parts) > 2 else (parts[1] if len(parts) > 1 else "unknown")
+        return FaultStatus.FAILED, f"CAPL 拒绝故障指令：{code}"
+
+    # ------------------------------------------------------------------
+    # 活动故障登记
+    # ------------------------------------------------------------------
+    def _active_signal(self, req: FaultRequest) -> ActiveFault | None:
+        if req.fault_type != FaultType.SIGNAL_OVERRIDE:
+            return None
+        bus = (req.bus or "CAN1").strip().casefold()
+        with self._lock:
+            return next((
+                fault for fault in self._active.values()
+                if fault.fault_type == FaultType.SIGNAL_OVERRIDE
+                and fault.bus.strip().casefold() == bus
+                and fault.message_name == req.message_name
+                and fault.signal_name == req.signal_name
+            ), None)
+
+    def _register_active(self, req: FaultRequest, fid: str, resolved_value: Any) -> None:
+        with self._lock:
+            self._active[fid] = ActiveFault(
+                fault_id=fid,
+                fault_type=req.fault_type,
+                bus=req.bus or "CAN1",
+                message_name=req.message_name or "",
+                signal_name=req.signal_name or "",
+                value=str(resolved_value),
+                value_kind=req.value_kind,
+                trigger_mode=req.trigger_mode,
+                duration_ms=req.duration_ms,
+                note=req.note,
+                status=FaultStatus.OK,
+                started_at=datetime.now(),
+            )
+            self._requests[fid] = req  # 供 replay 重建请求
+
+    def _remove_active(self, fault_id: str) -> None:
+        with self._lock:
+            self._active.pop(fault_id, None)
+
+    def _mark_all_unknown(self, message: str) -> None:
+        with self._lock:
+            for fault in self._active.values():
+                fault.status = FaultStatus.UNKNOWN
+            self._last_message = message
+        self._log(message)
+
+    def _mark_all_error(self, message: str) -> None:
+        """recover_all 失败/超时：活动表保留并标记 error。"""
+        with self._lock:
+            for fault in self._active.values():
+                fault.status = FaultStatus.ERROR
+            self._last_message = message
+        self._log(message)
+
+    def _schedule_auto_recover(self, fault_id: str, duration_ms: int) -> None:
+        """定时故障到点后自动下发 stop（若仍存在）。"""
+        with self._lock:
+            expected = self._active.get(fault_id)
+        if expected is None:
+            return
+
+        def _recover() -> None:
+            time.sleep(duration_ms / 1000.0)
+            with self._lock:
+                if self._active.get(fault_id) is expected:
+                    self._queue.put(_Command(kind="stop", fault_id=fault_id, expected_active=expected))
+        threading.Thread(target=_recover, daemon=True).start()
+
+    # ------------------------------------------------------------------
+    # CAPL 指令文本（dry-run / 调试用）
+    # ------------------------------------------------------------------
+    def _build_command(
+        self, req: FaultRequest, fault_id: str, resolved_value: Any
+    ) -> list[str]:
+        lines = [
+            f'FI::Bus <- "{req.bus or "CAN1"}"',
+            f'FI::FaultId <- "{fault_id}"',
+            f'FI::FaultType <- "{req.fault_type.value}"',
+            f'FI::Message <- "{req.message_name or ""}"',
+            f'FI::Signal <- "{req.signal_name or ""}"',
+            f'FI::Value <- "{resolved_value}"',
+            f"FI::DisturbanceMode <- {int(req.disturbance_mode or 0)}",
+            f"FI::DisturbanceCount <- {int(req.disturbance_count or -1)}",
+            'FI::Command <- "inject"',
+        ]
+        return lines
+
+    def list_active(self) -> list[ActiveFault]:
+        with self._lock:
+            return list(self._active.values())
+
+    def active_faults(self) -> list[ActiveFault]:
+        return self.list_active()
+
+    def list_requests(self) -> list[FaultRequest]:
+        """返回本次会话中已成功注入过的全部请求，按执行顺序排列（供导出用例）。"""
+        with self._lock:
+            return list(self._requests.values())

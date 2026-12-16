@@ -1,0 +1,641 @@
+/*@!Encoding:UTF-8*/
+/*==============================================================================
+ * FaultInjectionAdapter.can —— 故障注入 CAPL 执行器（工具接入版）
+ *
+ * canoe_tool 连接时把工程副本里故障接口的 node.FullName 指向本文件，
+ * 由它把 FI::* 系统变量指令变成真实的总线故障，并把结果回写 FI::Ack。
+ *
+ * 系统变量接口（Python 侧先写 FI::Ack = "pending:<faultId>" 作哨兵，
+ * 再写参数、最后写 FI::Command 触发本文件的 on sysvar_update）：
+ *   FI::Command          (string)  inject / stop / recover_all
+ *   FI::FaultId          (string)  故障唯一 ID
+ *   FI::FaultType        (string)  signal_override / cycle_time_change /
+ *                                  message_drop / checksum_disturb / counter_disturb
+ *   FI::Bus              (string)  总线名（如 CAN1 / CAN2）
+ *   FI::Message          (string)  报文名
+ *   FI::Signal           (string)  信号名（仅 signal_override 使用）
+ *   FI::Value            (string)  故障值：物理值，或 raw:<原始值>
+ *   FI::DisturbanceMode  (int)     干扰模式：0=固定值 1=递增 2=随机 3=冻结
+ *   FI::DisturbanceCount (int)     干扰次数，<=0 表示无限
+ *   FI::Ack              (string)  回写：ok:<faultId> / err:<faultId>:<reason>
+ *   FI::ActiveList       (string)  活动故障 ID 列表（逗号分隔）
+ *
+ * 实现要点：
+ * 1. 报文名/信号名运行时才确定，CAPL 无法用静态 message 类型承载，因此统一用
+ *    通用报文对象（long 句柄）+ encodeSignalEx/setSignalEx 按名字操作信号。
+ * 2. 覆盖 / 丢弃 / 周期 三种故障用"周期替代发送"实现：本节点按目标周期
+ *    output 该报文（丢弃则不 output），并把 on message 钩子对该报文闭嘴，
+ *    避免重复发送。不依赖目标报文的 IL 配置，也不调用其它节点的函数。
+ * 3. 校验和 / 计数器 两种干扰在 on message 钩子里篡改字节，对应 CAPL 手册
+ *    "在 on message 中修改信号可干扰校验和、滚动计数器"的用法。
+ * 4. 故障归属通道用 thisChannel() 匹配；Bus 名解析不到时按"不限通道"处理，
+ *    保证单通道工程也能生效。
+ *============================================================================*/
+
+includes
+{
+}
+
+variables
+{
+  const long FI_MAX_FAULTS = 8;
+  const char FI_NAMESPACE[] = "FI";   // 故障注入接口命名空间名
+
+  // 临时参数区：on sysvar_update 不支持带参函数调用，先落到这里再复制进槽位
+  char gId[128];
+  char gType[64];
+  char gBus[64];
+  char gMsg[128];
+  char gSig[128];
+  char gVal[128];
+  long gMode;
+  long gCount;
+  long gErrCode;                    // FI_Prepare 的失败码
+
+  // 待生效故障（由 FI_Prepare 写入，FI_StartSlot 登记为活动故障）
+  long gKind;                       // 1=覆盖 2=周期 3=丢弃 4=校验和 5=计数器
+  long gCanId;
+  long gChannel;
+  long gRaw;
+  long gPeriodMs;
+
+  // 活动故障槽位
+  long gUsed[FI_MAX_FAULTS];
+  char gFId[FI_MAX_FAULTS][128];
+  char gKindName[FI_MAX_FAULTS][64];
+  long gKindOf[FI_MAX_FAULTS];
+  long gCanIdOf[FI_MAX_FAULTS];
+  long gChannelOf[FI_MAX_FAULTS];
+  char gSigName[FI_MAX_FAULTS][128];
+  long gRawOf[FI_MAX_FAULTS];
+  long gOverride[FI_MAX_FAULTS];    // 1=本故障拥有该报文的发送权
+  long gPeriodOf[FI_MAX_FAULTS];
+  long gModeOf[FI_MAX_FAULTS];
+  long gRemain[FI_MAX_FAULTS];      // <=0 表示无限
+  long gNext[FI_MAX_FAULTS];        // 下一次注入使用的原始值
+  long gMsgHandle[FI_MAX_FAULTS];   // 通用报文对象（周期输出用）
+  msTimer gCyclicTimer[FI_MAX_FAULTS];
+  long gTimerArmed[FI_MAX_FAULTS];
+
+  long gSeq;                        // 自定义滚动计数器
+}
+
+
+/*----------------------------------------------------------------------------
+ * 基础工具
+ *--------------------------------------------------------------------------*/
+
+// 总线名 -> 通道号；空串或解析不到返回 0（不限通道）
+long FI_ChannelOf(char busName[])
+{
+  long i;
+
+  if (strlen(busName) == 0)
+    return 0;
+
+  for (i = 1; i <= MAX_CAN_CHANNELS; i++)
+  {
+    if (strncmp(busName, CANGetChannelName(i), strlen(busName) + 1) == 0)
+      return i;
+  }
+  return 0;
+}
+
+long FI_FindSlot(char faultId[])
+{
+  long i;
+
+  for (i = 0; i < FI_MAX_FAULTS; i++)
+  {
+    if (gUsed[i] == 1 && strncmp(gFId[i], faultId, elcount(gFId[i])) == 0)
+      return i;
+  }
+  return -1;
+}
+
+long FI_AllocSlot()
+{
+  long i;
+
+  for (i = 0; i < FI_MAX_FAULTS; i++)
+  {
+    if (gUsed[i] == 0)
+      return i;
+  }
+  return -1;
+}
+
+void FI_RefreshActiveList()
+{
+  long i;
+  char list[1024];
+
+  list[0] = 0;
+  for (i = 0; i < FI_MAX_FAULTS; i++)
+  {
+    if (gUsed[i] != 1)
+      continue;
+
+    if (strlen(list) > 0)
+      snprintf(list, elcount(list), "%s,%s", list, gFId[i]);
+    else
+      snprintf(list, elcount(list), "%s", gFId[i]);
+  }
+  sysSetVariableString("FI", "ActiveList", list);
+}
+
+void FI_AckOk()
+{
+  char ack[192];
+
+  snprintf(ack, elcount(ack), "ok:%s", gId);
+  sysSetVariableString("FI", "Ack", ack);
+}
+
+void FI_AckErr(char reason[])
+{
+  char ack[192];
+
+  snprintf(ack, elcount(ack), "err:%s:%s", gId, reason);
+  sysSetVariableString("FI", "Ack", ack);
+  write("FI: 请求失败 %s -> %s", gId, reason);
+}
+
+// 按干扰模式计算下一次注入的原始值
+long FI_NextValue(long slot)
+{
+  switch (gModeOf[slot])
+  {
+    case 1: // 递增
+      gNext[slot] = gNext[slot] + 1;
+      return gNext[slot];
+
+    case 2: // 随机
+      gNext[slot] = gRawOf[slot] + random(255);
+      return gNext[slot];
+
+    case 3: // 冻结：始终用首次解析出的值
+      return gRawOf[slot];
+
+    default: // 0=固定值
+      return gRawOf[slot];
+  }
+}
+
+// 该报文的发送权是否已被注入故障接管
+long FI_OverrideSlotOf(long canId, long channel)
+{
+  long i;
+
+  for (i = 0; i < FI_MAX_FAULTS; i++)
+  {
+    if (gUsed[i] != 1 || gOverride[i] != 1)
+      continue;
+    if (gCanIdOf[i] != canId)
+      continue;
+    if (gChannelOf[i] != 0 && gChannelOf[i] != channel)
+      continue;
+    return i;
+  }
+  return -1;
+}
+
+
+/*----------------------------------------------------------------------------
+ * 待生效故障的准备 / 登记 / 撤销
+ *--------------------------------------------------------------------------*/
+
+// 把临时参数区解析成待生效故障；返回值 <0 时 gErrCode 指明原因
+long FI_Prepare()
+{
+  long rc;
+  long raw;
+  double phys;
+  long period;
+
+  gErrCode = 0;
+  gCanId = nameToMsg(gMsg);
+  if (gCanId == 0)
+  {
+    gErrCode = 1; // unknown_message
+    return -1;
+  }
+
+  gChannel = FI_ChannelOf(gBus);
+  gPeriodMs = 0;
+  gRaw = 0;
+
+  if (strncmp(gType, "signal_override", elcount(gType)) == 0)
+  {
+    gKind = 1;
+
+    if (strncmp(gVal, "raw:", 4) == 0)
+    {
+      gRaw = atol(gVal + 4);
+    }
+    else
+    {
+      if (strlen(gSig) == 0)
+      {
+        gErrCode = 2; // missing_signal
+        return -1;
+      }
+      phys = atol(gVal);
+      raw = encodeSignalEx(gCanId, gSig, phys);
+      if (raw == 0xFFFF)
+      {
+        gErrCode = 3; // unknown_signal
+        return -1;
+      }
+      gRaw = raw;
+    }
+
+    period = getMessageCycleTime(gCanId);
+    gPeriodMs = (period > 0) ? period : 100; // 数据库未配周期时的兜底
+  }
+  else if (strncmp(gType, "cycle_time_change", elcount(gType)) == 0)
+  {
+    gKind = 2;
+    gPeriodMs = atol(gVal);
+    if (gPeriodMs < 1)
+    {
+      gErrCode = 4; // invalid_cycle_time
+      return -1;
+    }
+  }
+  else if (strncmp(gType, "message_drop", elcount(gType)) == 0)
+  {
+    gKind = 3;
+    gPeriodMs = 0; // 不发送即为丢弃
+  }
+  else if (strncmp(gType, "checksum_disturb", elcount(gType)) == 0)
+  {
+    gKind = 4;
+  }
+  else if (strncmp(gType, "counter_disturb", elcount(gType)) == 0)
+  {
+    gKind = 5;
+  }
+  else
+  {
+    gErrCode = 5; // unknown_fault_type
+    return -1;
+  }
+
+  return 0;
+}
+
+// 把待生效故障登记进 slot 并使其生效（只有这里之后才允许回写 Ack）
+void FI_StartSlot(long slot)
+{
+  gUsed[slot] = 1;
+  snprintf(gFId[slot], elcount(gFId[slot]), "%s", gId);
+  snprintf(gKindName[slot], elcount(gKindName[slot]), "%s", gType);
+  snprintf(gSigName[slot], elcount(gSigName[slot]), "%s", gSig);
+  gKindOf[slot] = gKind;
+  gCanIdOf[slot] = gCanId;
+  gChannelOf[slot] = gChannel;
+  gRawOf[slot] = gRaw;
+  gNext[slot] = gRaw;
+  gModeOf[slot] = gMode;
+  gRemain[slot] = gCount;
+  gPeriodOf[slot] = gPeriodMs;
+  gMsgHandle[slot] = gCanId;
+  gTimerArmed[slot] = 0;
+  gOverride[slot] = 0;
+
+  // 覆盖 / 周期 / 丢弃：由本节点接管该报文的周期性发送
+  if (gKind == 1 || gKind == 2 || gKind == 3)
+  {
+    gOverride[slot] = 1;
+    if (gPeriodMs > 0)
+    {
+      setTimerCyclic(gCyclicTimer[slot], gPeriodMs, slot + 1);
+      gTimerArmed[slot] = 1;
+    }
+  }
+
+  FI_RefreshActiveList();
+  FI_AckOk();
+  write("FI: 已注入 %s (%s) msg=0x%X ch=%d period=%dms", gFId[slot], gKindName[slot],
+        gCanIdOf[slot], gChannelOf[slot], gPeriodOf[slot]);
+}
+
+void FI_ReleaseSlot(long slot)
+{
+  if (slot < 0 || slot >= FI_MAX_FAULTS)
+    return;
+  if (gUsed[slot] != 1)
+    return;
+
+  if (gTimerArmed[slot] == 1)
+  {
+    cancelTimer(gCyclicTimer[slot]);
+    gTimerArmed[slot] = 0;
+  }
+  gUsed[slot] = 0;
+  gOverride[slot] = 0;
+  gKindOf[slot] = 0;
+  gCanIdOf[slot] = 0;
+  gPeriodOf[slot] = 0;
+}
+
+// 按 gErrCode 回写具体失败原因
+void FI_AckPrepareError()
+{
+  if (gErrCode == 1)
+    FI_AckErr("unknown_message");
+  else if (gErrCode == 2)
+    FI_AckErr("missing_signal");
+  else if (gErrCode == 3)
+    FI_AckErr("unknown_signal");
+  else if (gErrCode == 4)
+    FI_AckErr("invalid_cycle_time");
+  else
+    FI_AckErr("unknown_fault_type");
+}
+
+
+/*----------------------------------------------------------------------------
+ * 命令分发入口
+ *--------------------------------------------------------------------------*/
+
+/*==============================================================================
+ * 系统变量自举（兜底）：本文件的静态处理器 on sysvar_update sysvar::FI::Command
+ * 在加载时就需要 FI 命名空间存在。正常流程下 Python 侧 COM 已先建好 FI，
+ * 这里 sysDefineNamespace 返回 1（已存在）则整段跳过，绝不覆盖用户/COM 的变量；
+ * 仅当工程未预定义且 COM 未创建时才现场补建（字符串型没有静态 XML 的通用写法，
+ * 运行时创建最可靠）。若命名空间缺失到本文件加载都编译不过，则需用户
+ * 在工程里预定义 FI 或确认 Python 侧 COM 已启动。
+ * 注：sysDefineNamespace 小写 s；返回 1 表命名空间已存在，返回 0 表本次新建。
+ *============================================================================*/
+on start
+{
+  long i;
+
+  // 1) 初始化本节点内部状态
+  for (i = 0; i < FI_MAX_FAULTS; i++)
+  {
+    gUsed[i] = 0;
+    gOverride[i] = 0;
+    gKindOf[i] = 0;
+    gCanIdOf[i] = 0;
+    gPeriodOf[i] = 0;
+    gRemain[i] = 0;
+    gTimerArmed[i] = 0;
+    gSigName[i][0] = 0;
+    gFId[i][0] = 0;
+    gKindName[i][0] = 0;
+  }
+
+  gSeq = 0;
+  gErrCode = 0;
+  gMode = 0;
+  gCount = 0;
+  gId[0] = 0;
+  gType[0] = 0;
+  gBus[0] = 0;
+  gMsg[0] = 0;
+  gSig[0] = 0;
+  gVal[0] = 0;
+
+  // 启动横幅：能在 CANoe 的 WriteLog 窗口/文件里看到，证明本节点已加载并运行。
+  write("FI: FaultInjectionAdapter 已加载，on start 执行完成");
+
+  // 2) 自举 FI 命名空间与接口变量。
+  // 返回非 0：命名空间已存在（用户或 COM 已建），不插手。
+  if (sysDefineNamespace(FI_NAMESPACE) != 0)
+  {
+    return;
+  }
+  // 本次新建的命名空间：补齐接口变量。已存在的变量返回 2，不会重复创建。
+  sysDefineVariableString(FI_NAMESPACE, "Command", "");
+  sysDefineVariableString(FI_NAMESPACE, "FaultId", "");
+  sysDefineVariableString(FI_NAMESPACE, "FaultType", "");
+  sysDefineVariableString(FI_NAMESPACE, "Bus", "");
+  sysDefineVariableString(FI_NAMESPACE, "Message", "");
+  sysDefineVariableString(FI_NAMESPACE, "Signal", "");
+  sysDefineVariableString(FI_NAMESPACE, "Value", "");
+  sysDefineVariableString(FI_NAMESPACE, "Ack", "");
+  sysDefineVariableString(FI_NAMESPACE, "ActiveList", "");
+  sysDefineVariableLong(FI_NAMESPACE, "DisturbanceMode", 0, 0, 3);
+  sysDefineVariableLong(FI_NAMESPACE, "DisturbanceCount", 0, -1, 1000000);
+}
+
+
+on sysvar_update sysvar::FI::Command
+{
+  char cmd[64];
+  long slot;
+
+  if (sysGetVariableString("FI", "Command", cmd, elcount(cmd)) != 0)
+  {
+    snprintf(gId, elcount(gId), "%s", "read_command");
+    FI_AckErr("read_variables");
+    return;
+  }
+
+  /* ------------------------------ inject ------------------------------ */
+  if (strncmp(cmd, "inject", elcount(cmd)) == 0)
+  {
+    if (sysGetVariableString("FI", "FaultId", gId, elcount(gId)) != 0 ||
+        sysGetVariableString("FI", "FaultType", gType, elcount(gType)) != 0 ||
+        sysGetVariableString("FI", "Bus", gBus, elcount(gBus)) != 0 ||
+        sysGetVariableString("FI", "Message", gMsg, elcount(gMsg)) != 0 ||
+        sysGetVariableString("FI", "Signal", gSig, elcount(gSig)) != 0 ||
+        sysGetVariableString("FI", "Value", gVal, elcount(gVal)) != 0)
+    {
+      snprintf(gId, elcount(gId), "%s", "read_request");
+      FI_AckErr("read_variables");
+      return;
+    }
+
+    gMode = sysGetVariableInt("FI", "DisturbanceMode");
+    gCount = sysGetVariableInt("FI", "DisturbanceCount");
+
+    if (FI_Prepare() < 0)
+    {
+      FI_AckPrepareError();
+      return;
+    }
+
+    slot = FI_FindSlot(gId);
+    if (slot >= 0 && gKind == 1 && gKindOf[slot] == 1
+        && gCanIdOf[slot] == gCanId && gChannelOf[slot] == gChannel
+        && strncmp(gSigName[slot], gSig, elcount(gSig)) == 0)
+    {
+      gRawOf[slot] = gRaw;
+      gNext[slot] = gRaw;
+      FI_AckOk();
+      return;
+    }
+
+    if (slot >= 0)
+      FI_ReleaseSlot(slot);
+
+    slot = FI_AllocSlot();
+    if (slot < 0)
+    {
+      FI_AckErr("too_many_faults");
+      return;
+    }
+
+    FI_StartSlot(slot);
+    return;
+  }
+
+  /* ------------------------------- stop ------------------------------- */
+  if (strncmp(cmd, "stop", elcount(cmd)) == 0)
+  {
+    if (sysGetVariableString("FI", "FaultId", gId, elcount(gId)) != 0)
+    {
+      snprintf(gId, elcount(gId), "%s", "stop");
+      FI_AckErr("read_variables");
+      return;
+    }
+
+    slot = FI_FindSlot(gId);
+    if (slot < 0)
+    {
+      FI_AckErr("unknown_fault_id");
+      return;
+    }
+
+    FI_ReleaseSlot(slot);
+    FI_RefreshActiveList();
+    FI_AckOk();
+    write("FI: 已停止故障 %s", gId);
+    return;
+  }
+
+  /* --------------------------- recover_all ---------------------------- */
+  if (strncmp(cmd, "recover_all", elcount(cmd)) == 0)
+  {
+    for (slot = 0; slot < FI_MAX_FAULTS; slot++)
+      FI_ReleaseSlot(slot);
+
+    snprintf(gId, elcount(gId), "%s", "recover_all");
+    FI_RefreshActiveList();
+    FI_AckOk();
+    write("FI: 已恢复全部故障注入");
+    return;
+  }
+
+  snprintf(gId, elcount(gId), "%s", "unknown");
+  FI_AckErr("unknown_command");
+}
+
+
+/*----------------------------------------------------------------------------
+ * 故障生效点
+ *--------------------------------------------------------------------------*/
+
+// 周期替代发送：覆盖 / 周期篡改故障按注入周期输出报文
+on timer gCyclicTimer[]
+{
+  long slot;
+  long raw;
+  long seq;
+
+  slot = this.id() - 1;
+  if (slot < 0 || slot >= FI_MAX_FAULTS || gUsed[slot] != 1 || gOverride[slot] != 1)
+    return;
+
+  if (gMsgHandle[slot] == 0)
+    return;
+
+  // 干扰次数耗尽 -> 自动恢复，把发送权交还给原发送方
+  if (gRemain[slot] > 0)
+  {
+    if (gRemain[slot] <= 1)
+    {
+      write("FI: 故障 %s 干扰次数已用完，自动恢复", gFId[slot]);
+      FI_ReleaseSlot(slot);
+      FI_RefreshActiveList();
+      return;
+    }
+    gRemain[slot] = gRemain[slot] - 1;
+  }
+
+  if (gKindOf[slot] == 1) // 信号覆盖
+  {
+    raw = FI_NextValue(slot);
+    setSignalEx(gMsgHandle[slot], gSigName[slot], raw);
+    output(gMsgHandle[slot]);
+    return;
+  }
+
+  // 周期篡改：内容原样转发，只改变周期；顺带接管滚动计数器低 4 位
+  gSeq = gSeq + 1;
+  seq = gSeq % 16;
+  gMsgHandle[slot].byte(0) = (gMsgHandle[slot].byte(0) & 0xF0) | (seq & 0x0F);
+  output(gMsgHandle[slot]);
+}
+
+
+// 校验和 / 计数器干扰：在本节点发出该报文前篡改字节
+on message *
+{
+  long canId;
+  long ch;
+  long slot;
+  long raw;
+  long seq;
+  long i;
+
+  canId = this.id;
+  ch = thisChannel();
+
+  // 已被周期接管的报文由 on timer 输出，这里丢弃避免重复发送
+  if (FI_OverrideSlotOf(canId, ch) >= 0)
+  {
+    this.cancel();
+    return;
+  }
+
+  for (i = 0; i < FI_MAX_FAULTS; i++)
+  {
+    if (gUsed[i] != 1)
+      continue;
+    if (gKindOf[i] != 4 && gKindOf[i] != 5)
+      continue;
+    if (gCanIdOf[i] != canId)
+      continue;
+    if (gChannelOf[i] != 0 && gChannelOf[i] != ch)
+      continue;
+
+    slot = i;
+    if (gRemain[slot] > 0)
+    {
+      if (gRemain[slot] <= 1)
+      {
+        gUsed[slot] = 0;
+        FI_RefreshActiveList();
+        return;
+      }
+      gRemain[slot] = gRemain[slot] - 1;
+    }
+
+    gSeq = gSeq + 1;
+
+    if (gKindOf[slot] == 4) // 校验和干扰：破坏首字节（本演示 DBC 未定义校验和算法）
+    {
+      raw = FI_NextValue(slot);
+      this.byte(0) = this.byte(0) ^ (raw & 0xFF) ^ 0x5A;
+      return;
+    }
+
+    // 滚动计数器干扰：接管低 4 位
+    if (gModeOf[slot] == 3)
+      seq = gRawOf[slot] & 0x0F; // 冻结
+    else
+      seq = gSeq % 16;
+    this.byte(0) = (this.byte(0) & 0xF0) | (seq & 0x0F);
+    return;
+  }
+}
+
+
+/*----------------------------------------------------------------------------
+ * 初始化已合并至前面的 on start（先初始化状态，再自举 FI 系统变量）
+ *--------------------------------------------------------------------------*/

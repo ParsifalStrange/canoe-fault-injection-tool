@@ -1,0 +1,50 @@
+/*@!Encoding:936*/
+includes
+{
+  
+}
+
+variables
+{
+ byte WindowState = 0;
+ byte IgnitionState;
+ 
+ message LockingState LockingStat;
+ message WindowState WindowStat;
+}
+
+on message EngineStatus
+{
+  // Storing Ignition State
+ if(this.IgnitionStatus) IgnitionState = 1; // Ignition is On
+ else IgnitionState = 0; // Ignition if Off
+ 
+ // Locking based on velocity
+ if(IgnitionState == 1 && this.Velocity > 15 && 
+LockingStat.LockState == 1)
+ {
+ LockingStat.LockState = 0;
+ output(LockingStat);
+ }
+}
+
+on message LockingRq
+{
+ if(this.LockRequest) LockingStat.LockState = 1; // Set State to "Unlock"
+ else LockingStat.LockState = 0; // Set State to "Lock"
+ output(LockingStat);
+}
+
+on message WindowRq
+{
+  if(IgnitionState)
+  {
+   if(this.WindowRequest == 1) //Roll Up window
+    if(WindowState > 0) WindowState--;
+   if(this.WindowRequest == 2) //Roll Down window
+    if(WindowState < 15) WindowState++;
+  }
+  WindowStat.WindowPosition = WindowState;
+  output(WindowStat);
+}
+
