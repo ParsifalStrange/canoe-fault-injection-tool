@@ -56,7 +56,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self.setWindowTitle(f"CANoe 故障注入工具 v{__version__}")
         self.setWindowIcon(QIcon(ICON))
         self.setStyleSheet(THEME)
-        self._layout_settings=QSettings("FaultBench","Layout25")
+        self._layout_settings=QSettings("FaultBench","Layout26")
         self.setMinimumSize(580,400)
         screen=self.screen().availableGeometry()
         self.resize(min(1220,screen.width()-40),min(800,screen.height()-66))
@@ -92,6 +92,8 @@ class MainWindow(QMainWindow,CaseEditor):
         self._build_ui()
         self._connect_signals()
         self._setup_editor()
+        from .tx_controller import TxController
+        self.tx = TxController(self)
         self._project_dbc(str(DEMO_CFG))
         self._on_log("默认使用真实 CANoe。可先导入用例核对信号，连接并启动测量后点击“开始用例”。")
 
@@ -267,6 +269,9 @@ class MainWindow(QMainWindow,CaseEditor):
         self.crc_action = self.menuBar().addAction("CRC 校验")
         self.crc_action.setShortcut("Ctrl+Shift+C")
         self.crc_action.triggered.connect(self._open_crc)
+        self.tx_action=self.menuBar().addAction("发送端 CRC")
+        self.tx_action.setShortcut("Ctrl+Shift+T")
+        self.tx_action.triggered.connect(lambda:self.tx.open())
         view_menu=self.menuBar().addMenu("视图")
         self._show_log=view_menu.addAction("显示日志")
         self._show_log.setCheckable(True)
@@ -293,6 +298,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self._crc.activateWindow()
 
     def _reset_crc(self):
+        self.tx.reset(self._dbc_model)
         if self._crc is not None:
             if self._crc.timer.isActive():
                 self._on_log("DBC 已切换，停止原日志的 CRC 检查")
@@ -306,12 +312,20 @@ class MainWindow(QMainWindow,CaseEditor):
                 self._on_log("当前 DBC 未识别到 CRC 或计数器字段，可在“CRC 校验”中手动指定")
 
     def _shutdown_crc(self):
+        self.tx.shutdown()
         if self._crc is not None:
             self._crc.shutdown()
             self._crc.hide()
 
     # ---- 连接 / 测量 ----
     def _on_connect(self, cfg_path: str, mode: str) -> None:
+        if self.tx.busy:
+            self._on_log("请停止当前发送端测量后再切换工程")
+            return
+        if self._connected_cfg and self._connected_cfg != (cfg_path,mode) and self.tx.armed:
+            self.tx.armed=False
+            self.tx._notify()
+            self._on_log("连接目标已改变，请重新核对发送端规则")
         if self._service and (self._service.pending_work or self._service.list_active()):
             self._on_log("请先结束用例并恢复活动故障，再切换工程")
             return
@@ -345,6 +359,8 @@ class MainWindow(QMainWindow,CaseEditor):
             self._on_log(f"CANoe 已打开工作副本：{working_cfg}")
 
     def _project_dbc(self, cfg_path):
+        if self.tx.busy:
+            return
         if self._service and self._service.plan_running:
             return
         cfg=Path(cfg_path)
@@ -375,7 +391,7 @@ class MainWindow(QMainWindow,CaseEditor):
         if not self._matches_connection():
             return
         try:
-            self._client.start_measurement()
+            self.tx.start(self._client)
             self.connection_panel.set_status("● 测量中","green")
             self._on_log("测量已启动")
             self._log_technical_threadsafe("测量已启动")
@@ -400,6 +416,8 @@ class MainWindow(QMainWindow,CaseEditor):
             return
         try:
             self._client.stop_measurement()
+            if self.tx.busy:
+                self.tx.stop()
         except CanoeError as exc:
             self._on_log(f"停止测量失败：{exc}")
             return
@@ -412,6 +430,9 @@ class MainWindow(QMainWindow,CaseEditor):
 
     # ---- DBC / 注入点 ----
     def _on_load_dbc(self, path: str) -> None:
+        if self.tx.busy:
+            self._on_log("请先停止发送端测量，再切换 DBC")
+            return
         if self._service and self._service.plan_running:
             self._on_log("请先结束用例，再切换 DBC")
             return

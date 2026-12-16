@@ -16,12 +16,15 @@ def main() -> int:
     configure_logging()
     if sys.platform == "win32":
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FaultBench.CAN.SignalTool.V25")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FaultBench.CAN.SignalTool.V26")
     app = QApplication(sys.argv)
     app.setApplicationVersion(__version__)
     app.setWindowIcon(QIcon(str(Path(__file__).parent / "ui" / "assets" / "pulse.ico")))
     window = MainWindow()
     window.show()
+    if '--tx' in sys.argv:
+        from PyQt6.QtCore import QTimer
+        QTimer.singleShot(180, window.tx.open)
     return app.exec()
 
 

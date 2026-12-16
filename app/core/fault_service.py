@@ -243,6 +243,13 @@ class FaultService:
             raise FaultError("CANoe 未连接")
         if not self._client.is_measurement_running():
             raise FaultError("CANoe 未在测量中")
+        tx_fields = getattr(self._client, "tx_fields", None)
+        if not req.dry_run and isinstance(tx_fields, set):
+            ch = (req.bus or 'CAN1').strip().casefold()
+            if (ch, req.message_name, req.signal_name) in tx_fields:
+                raise FaultError("此字段正由发送端自动更新，不能同时手动赋值")
+            if req.protection_request and any(k[:2] == (ch, req.message_name) for k in tx_fields):
+                raise FaultError("本报文已启用发送端保护，不能同时使用干扰操作")
         if (not req.dry_run and req.protection_request and
                 (getattr(self._client,"uses_verified_signal_override",False) is not True or
                  getattr(self._client,"supports_demo_velocity",False) is True)):

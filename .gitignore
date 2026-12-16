@@ -74,3 +74,13 @@ logs/
 !/canoe_project/simcan1/doors.can
 !/canoe_project/simcan1/console.can
 !/canoe_project/simcan1/FaultInjection.can
+
+# Generated profiles stay local. Only the bundled synthetic TxBench is shared.
+/configs/tx/
+!/examples/TxBench/Configuration2.cfg
+!/examples/TxBench/FaultInjection.can
+!/examples/TxBench/console.can
+!/examples/TxBench/doors.can
+!/examples/TxBench/engine.can
+!/examples/TxBench/testPanel.xvp
+!/examples/TxBench/testTFS.dbc

@@ -13,6 +13,7 @@ from crccheck import crc
 
 ALGORITHMS = {
     'CRC-8/SAE-J1850': crc.Crc8SaeJ1850, 'CRC-8/AUTOSAR': crc.Crc8Autosar,
+    'CRC-8/SAE-J1850 ZERO': crc.Crc8GsmA,
     'CRC-8/SMBUS': crc.Crc8Smbus, 'CRC-8/MAXIM-DOW': crc.Crc8MaximDow,
     'CRC-16/IBM-3740 (CCITT-FALSE)': crc.Crc16Ibm3740, 'CRC-16/ARC': crc.Crc16Arc,
     'CRC-16/MODBUS': crc.Crc16Modbus, 'CRC-16/XMODEM': crc.Crc16Xmodem,
@@ -41,6 +42,7 @@ class Rule:
     xorout: str = ''
     refin: bool = False
     refout: bool = False
+    initial_counter: str = ''
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,12 @@ class Checker:
             self.maximum = limit if rule.maximum is None else rule.maximum
             if not 0 <= rule.minimum < self.maximum <= limit:
                 raise ValueError(f'计数器上下限须在 0 至 {limit} 之间，且下限小于上限')
+            try:
+                self.initial = int(rule.initial_counter) if rule.initial_counter.strip() else rule.minimum
+            except ValueError as exc:
+                raise ValueError('首帧计数请填十进制整数') from exc
+            if not rule.minimum <= self.initial <= self.maximum:
+                raise ValueError('首帧计数须位于计数区间内')
         if rule.crc_field:
             sig = msg.get_signal_by_name(rule.crc_field)
             if sig.length not in (8, 16, 32) or sig.start % 8 != (7 if sig.byte_order == 'big_endian' else 0):
@@ -156,6 +164,10 @@ class Checker:
             if not any(i is not None for i in self.indexes):
                 raise ValueError('覆盖范围至少要包含一个 CRC 字段以外的字节')
 
+    def calculate(self, data: bytes):
+        payload = bytes(0 if i is None else data[i] for i in self.indexes)
+        return self.calc(self.prefix + payload + self.suffix)
+
     def check(self, data: bytes) -> Verdict:
         r = self.rule
         if len(data) != self.message.length:
@@ -170,8 +182,7 @@ class Checker:
         actual = expected = current = following = ''
         issues = []
         if r.crc_field:
-            payload = bytes(0 if i is None else data[i] for i in self.indexes)
-            expected = f'0x{self.calc(self.prefix + payload + self.suffix):0{self.digits}X}'
+            expected = f'0x{self.calculate(data):0{self.digits}X}'
             actual = f'0x{fields[r.crc_field]:0{self.digits}X}'
             crc_state = OK if actual == expected else '不匹配'
             if crc_state != OK:

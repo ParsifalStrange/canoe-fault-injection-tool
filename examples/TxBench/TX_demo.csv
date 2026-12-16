@@ -1,0 +1,4 @@
+﻿用例编号,开始时间(s),持续时间(s),总线,报文名,信号名,输入值
+TX-01,0,6,CAN1,BenchDetail,DetailValue,1
+TX-01,0,3,CAN1,BenchStatus,SampleValue,80
+TX-01,3,3,CAN1,BenchStatus,SampleValue,30

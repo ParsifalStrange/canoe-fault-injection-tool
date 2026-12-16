@@ -149,21 +149,24 @@ class Monitor(QDialog):
     def _warn(self, exc):
         QMessageBox.warning(self, 'CRC 校验', str(exc))
 
-    def _set_model(self, model, demo=False):
+    def _set_model(self, model, demo=False, tx_rules=None):
         self.shutdown()
         self.model, self.demo, self.job = model, demo, None
+        self.tx_view = tx_rules is not None
         self.rows, self.fields, self.rules = {}, {}, {}
         self.search.clear()
         self.messages.setRowCount(0)
         self.frames.setRowCount(0)
         self.only_errors.setChecked(False)
-        self.back.setVisible(demo)
+        self.back.setVisible(demo or self.tx_view)
         self.stats.setText('尚未校验')
         self.info.setText('双击报文配置规则。跟踪 ASC 仅读取新增记录，完整结果自动写入 logs/crc。')
         if model:
             self.local = self.storage / (model.digest + '.json')
             source = DEMO / 'rules.json' if demo else self.local
-            if source.exists():
+            if self.tx_view:
+                self.rules={r.message:r for r in tx_rules}
+            elif source.exists():
                 try:
                     self.rules = read_rules(source, model)
                 except Exception as exc:
@@ -180,7 +183,7 @@ class Monitor(QDialog):
     def _catalog(self):
         model = self.model
         count = sum(any(values) for values in self.fields.values())
-        title = ('示例  ·  ' if self.demo else '') + (Path(model.path).name if model else '请先在主窗口加载 DBC')
+        title = ('发送规则复核  ·  ' if self.tx_view else ('示例  ·  ' if self.demo else '')) + (Path(model.path).name if model else '请先在主窗口加载 DBC')
         self.title.setText(f'{title}    候选 {count}    已配置 {len(self.rules)}')
         self.messages.setRowCount(0)
         self.rows = {}
@@ -231,7 +234,7 @@ class Monitor(QDialog):
     def _buttons(self):
         busy = self.timer.isActive()
         name = self._selected()
-        mutable = not self.demo and not busy and bool(self.model)
+        mutable = not self.demo and not self.tx_view and not busy and bool(self.model)
         self.edit.setEnabled(mutable and bool(name))
         self.remove.setEnabled(mutable and name in self.rules)
         self.load.setEnabled(mutable)
