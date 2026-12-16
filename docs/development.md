@@ -4,7 +4,7 @@
 
 ## 从源码启动
 
-Windows x64 推荐使用 Python 3.12。以下命令在 PowerShell 中运行。私有仓库需要先使用具有访问权限的 GitHub 账号完成 Git 身份验证。
+Windows x64 推荐使用 Python 3.12。以下命令在 PowerShell 中运行。如需推送修改，请先使用具有写入权限的 GitHub 账号完成 Git 身份验证。
 
 ```powershell
 git clone https://github.com/ParsifalStrange/canoe-fault-injection-tool.git
@@ -91,4 +91,4 @@ v2.5 在 Windows 上从本次归档的源码验证了 **185 项测试**，其中
 - 查看某个版本的代码可打开对应的 [Git 标签](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tags)。对比最近两个版本可用 `git diff v2.4 v2.5 -- app tests`。
 - 发布时保留应用版本号、测试、匹配的用例与操作说明。对 Windows ZIP 计算 SHA-256，校验时对照 [版本记录](../CHANGELOG.md) 或同一 Release 的 `.sha256` 附件。
 - 本次归档只收录目录内七个版本及其通用示例。日志、用户工作表、客户项目和本地配置不随仓库分发。已纳入 Git 的示例文件仍可能被本地工具修改，提交前请复核 `git status` 与 `git diff --cached`。
-- 仓库的可见性为私有。项目未新增开源许可证。第三方运行环境、示例和依赖保留各自的授权条件。
+- 项目未新增开源许可证。第三方运行环境、示例和依赖保留各自的授权条件。
