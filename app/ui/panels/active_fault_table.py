@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import time
-from PyQt6.QtCore import QTimer, Qt, pyqtSignal
+from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QEvent
+from app.ui.layout import ShortLabel
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel,
+from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QSizePolicy,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from app.core.models import FAULT_TYPE_LABELS, TriggerMode, ValueKind
 
@@ -30,20 +31,30 @@ class ActiveFaultTable(QWidget):
         self.origin = None
         self.busy = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4,2,4,2)
+        self.setProperty("card",True)
+        self.setMinimumHeight(105)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
+        layout.setContentsMargins(10,6,10,6)
+        layout.setSpacing(5)
+        self._all_columns=False
+        self._sizing=False
+        self._manual_target_width=None
         toolbar = QHBoxLayout()
         title = QLabel("活动故障")
-        title.setStyleSheet("font-weight: bold;")
+        toolbar.setSpacing(5)
+        title.setProperty("title",True)
         toolbar.addWidget(title)
-        self.info = QLabel()
-        self.info.setMinimumWidth(20)
+        self.info = ShortLabel()
+        self.info.setProperty("muted",True)
         toolbar.addWidget(self.info,1)
         for attr,title in (("import_btn","导入用例"),("paste_btn","粘贴步骤"),("run_btn","开始用例"),
                            ("end_btn","结束并恢复"),("clear_btn","清空计划")):
             btn = QPushButton(title)
             setattr(self,attr,btn)
             toolbar.addWidget(btn)
-        self.run_btn.setStyleSheet("QPushButton:enabled{background:#116ca6;color:white;border-radius:3px;padding:5px 13px;}")
+        self.run_btn.setProperty("primary",True)
+        self.import_btn.setToolTip("从 CSV、XLSX 或 TXT 识别输入并匹配 DBC")
+        self.end_btn.setToolTip("停止当前用例并恢复该用例接管的输入")
         layout.addLayout(toolbar)
         self._table = QTableWidget(0,len(_COLUMNS))
         t = self._table
@@ -52,19 +63,77 @@ class ActiveFaultTable(QWidget):
         t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         t.verticalHeader().hide()
-        t.verticalHeader().setDefaultSectionSize(28)
+        t.setShowGrid(False)
+        t.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
+        t.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        t.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        t.verticalHeader().setDefaultSectionSize(31)
         t.setAlternatingRowColors(True)
         t.setWordWrap(False)
         t.setMinimumHeight(35)
-        for i,width in enumerate([116,66,260,88,94,100,100,90,86,126]):
-            t.setColumnWidth(i,width)
-        t.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
+        t.horizontalHeader().setMinimumSectionSize(42)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        t.horizontalHeader().sectionResized.connect(self._remember_resize)
+        t.viewport().installEventFilter(self)
+        self.reset_columns()
         t.cellClicked.connect(self._inspect)
         layout.addWidget(t)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._countdowns)
         self._timer.start(100)
         self.set_plan([])
+
+    def reset_columns(self):
+        self._manual_target_width=None
+        self._sizing=True
+        for i,w in enumerate((103,62,238,78,85,84,91,74,70,112)):
+            self._table.setColumnWidth(i,w)
+        self._sizing=False
+        self._fit_columns()
+
+    def _remember_resize(self,index,old,new):
+        if not self._sizing and index==2 and new:
+            self._manual_target_width=new
+
+    def eventFilter(self,obj,event):
+        if event.type()==QEvent.Type.Resize and obj is self._table.viewport():
+            self._fit_columns()
+        return super().eventFilter(obj,event)
+
+    def show_all_columns(self,enabled):
+        self._all_columns=enabled
+        self._fit_columns()
+
+    def _fit_columns(self):
+        if self._sizing:
+            return
+        self._sizing=True
+        try:
+            t=self._table
+            w=t.viewport().width()
+            hidden=set()
+            if not self._all_columns:
+                if w<1010:
+                    hidden.update((6,8))
+                if w<870:
+                    hidden.add(9)
+                if w<758:
+                    hidden.add(1)
+                if w<660:
+                    hidden.add(0)
+                if self._manual:
+                    hidden.discard(9)
+                    if w<775:
+                        hidden.add(4)
+            for i in range(t.columnCount()):
+                if t.isColumnHidden(i)!=(i in hidden):
+                    t.setColumnHidden(i,i in hidden)
+            other=sum(t.columnWidth(i) for i in range(t.columnCount()) if i!=2)
+            target_width=self._manual_target_width or max(182,w-other)
+            if t.columnWidth(2)!=target_width:
+                t.setColumnWidth(2,target_width)
+        finally:
+            self._sizing=False
 
     def _inspect(self,row,col):
         if 0 <= row < len(self.steps):
@@ -79,13 +148,28 @@ class ActiveFaultTable(QWidget):
         self.clear_btn.setEnabled(bool(steps) and not running)
         self.import_btn.setEnabled(not running)
         self.paste_btn.setEnabled(not running)
-        self.info.setText((f"{len(steps)} 条 · "+("执行中" if running else "点击行查看 DBC 信号")) if steps else "手动注入或导入用例")
+        self._update_info()
         self.refresh(self._active if active is None else active)
+
+    def _update_info(self):
+        if self.steps:
+            text=f"{len(self.steps)} 条"
+            if self.busy:
+                text+=" · 执行中"
+            elif self.width()>750:
+                text+=" · 点击行定位信号"
+        else:
+            text="手动注入或导入用例" if self.width()>750 else ""
+        self.info.setText(text)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self._update_info()
 
     def _row(self,row,values,tip):
         for i,v in enumerate(values):
             item = QTableWidgetItem(str(v))
-            item.setToolTip(tip)
+            item.setToolTip(tip+"\n"+"   ·   ".join(str(value) for value in values[3:9]))
             if i==7:
                 item.setForeground(QColor(_COLORS.get(v,"#6b747e")))
             if values[7] in ("执行中","保持中"):
@@ -99,6 +183,7 @@ class ActiveFaultTable(QWidget):
         self._manual = [a for a in self._active if a.fault_id not in owned]
         t = self._table
         t.setUpdatesEnabled(False)
+        self._fit_columns()
         t.setRowCount(0)
         t.setRowCount(len(self.steps)+len(self._manual))
         focus = None
@@ -126,9 +211,10 @@ class ActiveFaultTable(QWidget):
                 btn.clicked.connect(lambda checked,fid=f.fault_id,sig=signal:sig.emit(fid))
                 bar.addWidget(btn)
             t.setCellWidget(i,9,buttons)
+        self._fit_columns()
         self._countdowns()
         if focus is not None:
-            t.scrollToItem(t.item(focus,0))
+            t.scrollToItem(t.item(focus,2))
         t.setUpdatesEnabled(True)
 
     def _countdowns(self):

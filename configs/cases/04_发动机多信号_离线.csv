@@ -1,0 +1,5 @@
+﻿CaseId,Step,EngineSpeed,EngineTemp,ThrottlePos,持续时间(ms),ExpectedSpeed
+ENG-01,1,850,70,0,800,850
+ENG-01,2,2800,92,37.5,1200,2800
+ENG-01,3,4100,105,82.5,700,4100
+ENG-01,4,900,86,0,500,900

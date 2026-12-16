@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
+from PyQt6.QtGui import QIcon
 
 from PyQt6.QtWidgets import QApplication
 
@@ -12,8 +14,12 @@ from app.utils.logger import configure_logging
 
 def main() -> int:
     configure_logging()
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FaultBench.CAN.SignalTool.V21")
     app = QApplication(sys.argv)
     app.setApplicationVersion(__version__)
+    app.setWindowIcon(QIcon(str(Path(__file__).parent / "ui" / "assets" / "pulse.ico")))
     window = MainWindow()
     window.show()
     return app.exec()

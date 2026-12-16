@@ -1,9 +1,13 @@
 """注入点选择树：按总线分组展示报文/信号，支持搜索过滤、收藏与最近使用。"""
 from __future__ import annotations
 
+from app.ui.layout import ShortLabel
 from PyQt6.QtCore import QSettings, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QFileDialog,
+    QAbstractItemView,
+    QHeaderView,
+    QSizePolicy,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -21,7 +25,7 @@ _ROLE_SIG = Qt.ItemDataRole.UserRole + 2
 _ROLE_BUS = Qt.ItemDataRole.UserRole + 3
 
 _FAVORITES_LABEL = "★ 收藏"
-_RECENT_LABEL = "🕐 最近使用"
+_RECENT_LABEL = "最近使用"
 
 
 class InjectionTree(QWidget):
@@ -37,14 +41,18 @@ class InjectionTree(QWidget):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
+        self.setProperty("card",True)
+        self.setMinimumSize(187,126)
+        layout.setContentsMargins(10,7,10,6)
+        layout.setSpacing(5)
 
         header = QHBoxLayout()
-        title = QLabel("注入点选择")
-        title.setStyleSheet("font-weight: bold;")
+        title = QLabel("注入点")
+        title.setProperty("title",True)
         header.addWidget(title)
         header.addStretch(1)
         self._load_btn = QPushButton("加载 DBC")
+        self._load_btn.setProperty("plain",True)
         self._load_btn.clicked.connect(self._on_browse)
         header.addWidget(self._load_btn)
         layout.addLayout(header)
@@ -57,15 +65,26 @@ class InjectionTree(QWidget):
         layout.addWidget(self._search_edit)
 
         self._tree = QTreeWidget()
-        self._tree.setHeaderLabels(["报文 / 信号"])
+        self._tree.setHeaderHidden(True)
+        self._tree.header().setStretchLastSection(False)
+        self._tree.header().setSectionResizeMode(0,QHeaderView.ResizeMode.ResizeToContents)
+        self._tree.setIndentation(16)
+        self._tree.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self._tree.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
+        self._tree.setMinimumHeight(32)
         self._tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._on_context_menu)
         self._tree.currentItemChanged.connect(self._on_current_changed)
         layout.addWidget(self._tree, 1)
 
-        self._path_label = QLabel("未加载 DBC")
-        self._path_label.setStyleSheet("color: gray;")
+        self._path_label = ShortLabel("未加载 DBC")
+        self._path_label.setProperty("muted",True)
         layout.addWidget(self._path_label)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self._path_label.setVisible(self.height()>=176)
+        self._load_btn.setToolTip(self._path_label.toolTip())
 
     # ---- 公开接口 ----
     def _on_browse(self) -> None:
@@ -85,6 +104,7 @@ class InjectionTree(QWidget):
         else:
             self._path_label.setText("未加载 DBC")
             self._path_label.setToolTip("")
+        self._load_btn.setToolTip(self._path_label.toolTip())
 
     def reveal(self, req):
         self._search_edit.clear()
@@ -133,11 +153,15 @@ class InjectionTree(QWidget):
         else:
             self._add_bus_groups()
         self._tree.expandToDepth(1)
+        for i in range(self._tree.topLevelItemCount()):
+            item=self._tree.topLevelItem(i)
+            if item.data(0,_ROLE_KIND) in ("favorites","recent"):
+                item.setExpanded(False)
 
     def _add_bus_groups(self) -> None:
         for group in self._dbc_model.build_bus_tree():
             bus = group["bus"]
-            bus_item = QTreeWidgetItem([f"▼ {bus}"])
+            bus_item = QTreeWidgetItem([f"{bus}"])
             bus_item.setData(0, _ROLE_KIND, "bus")
             bus_item.setData(0, _ROLE_BUS, bus)
             for msg in group["messages"]:
@@ -147,7 +171,7 @@ class InjectionTree(QWidget):
 
     def _add_search_results(self, keyword: str) -> None:
         results = self._dbc_model.search(keyword)
-        root = QTreeWidgetItem([f"🔍 搜索结果（{len(results)}）"])
+        root = QTreeWidgetItem([f"搜索结果（{len(results)}）"])
         root.setData(0, _ROLE_KIND, "search")
         for info in results:
             msg_item = QTreeWidgetItem([f"{info.message_name}"])
@@ -174,6 +198,7 @@ class InjectionTree(QWidget):
         msg_item.setData(0, _ROLE_BUS, bus)
         for sig in msg["signals"]:
             child = QTreeWidgetItem([sig["name"]])
+            child.setToolTip(0, f"{bus}   {msg['message_name']}.{sig['name']}")
             child.setData(0, _ROLE_KIND, "signal")
             child.setData(0, _ROLE_MSG, msg["message_name"])
             child.setData(0, _ROLE_SIG, sig["name"])

@@ -6,17 +6,17 @@ from dataclasses import replace
 from pathlib import Path
 from datetime import datetime
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, pyqtSignal, QSettings, QTimer
+from PyQt6.QtGui import QIcon
+from app.ui.layout import PaneSplitter, THEME, ICON, H, V
 from PyQt6.QtWidgets import (
     QInputDialog,
     QFileDialog,
-    QFrame,
     QMainWindow,
     QMessageBox,
-    QScrollArea,
     QSizePolicy,
-    QSplitter,
     QTabWidget,
+    QPushButton,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -47,11 +47,13 @@ class StateBridge(QObject):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(f"Vector CAN 故障注入控制面板 v{__version__}")
-        self.resize(1180, 720)
-        # 允许任意缩放：给出一个友好的最小尺寸（低于子面板自然最小值），
-        # 配合顶栏自动换行与右侧面板可滚动，内容不会被裁切。
-        self.setMinimumSize(640, 420)
+        self.setWindowTitle(f"CANoe 故障注入工具 v{__version__}")
+        self.setWindowIcon(QIcon(ICON))
+        self.setStyleSheet(THEME)
+        self._layout_settings=QSettings("FaultBench","Layout21")
+        self.setMinimumSize(580,400)
+        screen=self.screen().availableGeometry()
+        self.resize(min(1220,screen.width()-40),min(800,screen.height()-66))
 
         self._client = None
         self._service: FaultService | None = None
@@ -77,86 +79,118 @@ class MainWindow(QMainWindow):
 
     # ---- UI 构建 ----
     def _build_ui(self) -> None:
-        central = QWidget()
+        central=QWidget()
+        central.setObjectName("workspace")
         self.setCentralWidget(central)
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(6, 6, 6, 6)
-
-        self.connection_panel = ConnectionPanel()
+        layout=QVBoxLayout(central)
+        layout.setContentsMargins(8,7,8,7)
+        layout.setSpacing(7)
+        self.connection_panel=ConnectionPanel()
         layout.addWidget(self.connection_panel)
-
-        # 主区域用纵向分割器：上半（DBC 注入点 + 故障配置）与下半（活动故障 + 日志）
-        # 之间可用鼠标拖动分隔条自由调整高度。
-        body_splitter = QSplitter(Qt.Orientation.Vertical)
-        body_splitter.setObjectName("bodySplitter")
-        body_splitter.setChildrenCollapsible(False)
-        body_splitter.setHandleWidth(6)
-
-        # 上半：横向分割器——左侧 DBC 注入点树与右侧故障配置可自由拖宽。
-        top_splitter = QSplitter(Qt.Orientation.Horizontal)
-        top_splitter.setObjectName("topSplitter")
-        top_splitter.setChildrenCollapsible(False)
-        top_splitter.setHandleWidth(6)
-        self.injection_tree = InjectionTree()
-        self.fault_config = FaultConfigPanel()
-        # 左侧 DBC 注入点树同样放入滚动区域：窗口变窄/变矮时可滚动，
-        # 不再把整块区域的最小尺寸顶高，纵向也能自由压缩。
-        tree_scroll = QScrollArea()
-        tree_scroll.setObjectName("injectionTreeScroll")
-        tree_scroll.setWidgetResizable(True)
-        tree_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        tree_scroll.setWidget(self.injection_tree)
-        # 右侧故障配置放入纵向可滚动区域：窗口变矮时可上下滚动，
-        # 不会把整个主窗口的最小高度顶高。
-        config_scroll = QScrollArea()
-        config_scroll.setObjectName("faultConfigScroll")
-        config_scroll.setWidgetResizable(True)
-        config_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        config_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded
-        )
-        config_scroll.setWidget(self.fault_config)
-        top_splitter.addWidget(tree_scroll)
-        top_splitter.addWidget(config_scroll)
-        top_splitter.setStretchFactor(0, 3)
-        top_splitter.setStretchFactor(1, 4)
-        body_splitter.addWidget(top_splitter)
-
-        # 下半：纵向分割器——活动故障表与日志区可自由拖高。
-        bottom_splitter = QSplitter(Qt.Orientation.Vertical)
-        bottom_splitter.setObjectName("bottomSplitter")
-        bottom_splitter.setChildrenCollapsible(False)
-        bottom_splitter.setHandleWidth(6)
-        self.active_table = ActiveFaultTable()
-        self.active_table.setMinimumHeight(48)
-        bottom_splitter.addWidget(self.active_table)
-
-        # 双日志视图：操作日志（用户视角）+ 技术日志（系统变量/Ack 细节）
-        # 日志区允许在窗口变矮时优先压缩，保证核心的故障配置面板完整可见
-        self.log_tabs = QTabWidget()
-        self.log_tabs.setMinimumHeight(60)
-        self.log_view = QTextEdit()
-        self.log_view.setReadOnly(True)
-        self.log_view.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
-        )
-        self.tech_log_view = QTextEdit()
-        self.tech_log_view.setReadOnly(True)
-        self.tech_log_view.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
-        )
-        self.log_tabs.addTab(self.log_view, "操作日志")
-        self.log_tabs.addTab(self.tech_log_view, "技术日志")
-        bottom_splitter.addWidget(self.log_tabs)
-        body_splitter.addWidget(bottom_splitter)
-
-        body_splitter.setStretchFactor(0, 5)
-        body_splitter.setStretchFactor(1, 3)
-        layout.addWidget(body_splitter, 1)
-
-        body_splitter.setSizes([315,310])
-        bottom_splitter.setSizes([175,125])
+        self.body_splitter=PaneSplitter(V,"bodySplitter",[445,345,210])
+        self.top_splitter=PaneSplitter(H,"topSplitter",[350,650])
+        self.injection_tree=InjectionTree()
+        self.fault_config=FaultConfigPanel()
+        self.top_splitter.addWidget(self.injection_tree)
+        self.top_splitter.addWidget(self.fault_config)
+        self.body_splitter.addWidget(self.top_splitter)
+        self.active_table=ActiveFaultTable()
+        self.body_splitter.addWidget(self.active_table)
+        self.log_tabs=QTabWidget()
+        self.log_tabs.setMinimumHeight(32)
+        self._log_size=QPushButton("展开日志")
+        self._log_size.setProperty("plain",True)
+        self._log_size.setToolTip("展开或收起日志，也可拖动上方分隔条")
+        self._log_size.clicked.connect(self._toggle_log)
+        self.log_tabs.tabBarClicked.connect(self._expand_log_tab)
+        self.log_tabs.setCornerWidget(self._log_size)
+        self.log_tabs.installEventFilter(self)
+        self.log_tabs.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Ignored)
+        self.log_view=QTextEdit()
+        self.tech_log_view=QTextEdit()
+        for view,title in ((self.log_view,"操作日志"),(self.tech_log_view,"技术日志")):
+            view.setReadOnly(True)
+            view.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
+            self.log_tabs.addTab(view,title)
+        self.body_splitter.addWidget(self.log_tabs)
+        layout.addWidget(self.body_splitter,1)
+        for pane in (self.connection_panel,self.injection_tree,self.fault_config,self.active_table):
+            pane.setAttribute(Qt.WidgetAttribute.WA_StyledBackground,True)
         self._build_menu()
+        self._arranged=False
+        self._compact=False
+
+    def _expand_log_tab(self,index):
+        if self.log_tabs.height()<47:
+            self._toggle_log()
+
+    def _toggle_log(self):
+        if self.log_tabs.height()<47:
+            available=self.body_splitter.height()-2*self.body_splitter.handleWidth()
+            height=max(74,round(available*.23))
+            upper=round((available-height)*.55)
+            self.body_splitter.setSizes([upper,available-height-upper,height])
+        else:
+            self._fold_log()
+
+    def _fold_log(self):
+        space=self.body_splitter.height()-2*self.body_splitter.handleWidth()-32
+        self.body_splitter.setSizes([round(space*.58),round(space*.42),32])
+
+    def eventFilter(self,obj,event):
+        if obj is getattr(self,"log_tabs",None) and event.type()==event.Type.Resize:
+            self._log_size.setText("展开日志" if obj.height()<47 else "收起日志")
+            self._log_size.setToolTip(obj.tabToolTip(0) if obj.height()<47 else "收起日志，也可拖动上方分隔条")
+        return super().eventFilter(obj,event)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if getattr(self,"_arranged",False):
+            small=self.height()<500
+            if small!=self._compact:
+                self._compact=small
+                if small:
+                    self._normal_sizes=self.body_splitter.sizes()
+                    self._fold_log()
+                elif getattr(self,"_normal_sizes",None):
+                    self.body_splitter.setSizes(self._normal_sizes)
+                else:
+                    self.body_splitter.reset_ratio()
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if not self._arranged:
+            self._arranged=True
+            self._restore_layout()
+            if self.height()<500:
+                self._compact=True
+                self._fold_log()
+
+    def _restore_layout(self):
+        for split in (self.top_splitter,self.body_splitter):
+            state=self._layout_settings.value(split.objectName())
+            if not state or not split.restoreState(state):
+                split.reset_ratio()
+            split.setChildrenCollapsible(False)
+            split.setHandleWidth(12)
+
+    def _reset_layout(self):
+        self._show_log.setChecked(True)
+        self._all_columns.setChecked(False)
+        self.top_splitter.reset_ratio()
+        self.body_splitter.reset_ratio()
+        if self.height()<500:
+            self._normal_sizes=self.body_splitter.ratio
+            self._fold_log()
+        self.active_table.reset_columns()
+        self.fault_config.scroll.verticalScrollBar().setValue(0)
+
+    def _save_layout(self):
+        for split in (self.top_splitter,self.body_splitter):
+            if split is self.body_splitter and (self.log_tabs.isHidden() or self._compact):
+                continue
+            self._layout_settings.setValue(split.objectName(),split.saveState())
+        self._layout_settings.sync()
 
     def _connect_signals(self) -> None:
         self.connection_panel.connect_clicked.connect(self._on_connect)
@@ -189,6 +223,18 @@ class MainWindow(QMainWindow):
         case_menu.addAction("导入 CSV / Excel / TXT…", self._on_import_cases)
         case_menu.addAction("粘贴用例步骤…", self._paste)
 
+        view_menu=self.menuBar().addMenu("视图")
+        self._show_log=view_menu.addAction("显示日志")
+        self._show_log.setCheckable(True)
+        self._show_log.setChecked(True)
+        self._show_log.setShortcut("F6")
+        self._show_log.toggled.connect(self.log_tabs.setVisible)
+        self._all_columns=view_menu.addAction("显示活动故障全部列")
+        self._all_columns.setCheckable(True)
+        self._all_columns.toggled.connect(self.active_table.show_all_columns)
+        reset=view_menu.addAction("恢复默认布局")
+        reset.setShortcut("Ctrl+Shift+R")
+        reset.triggered.connect(self._reset_layout)
         log_menu = self.menuBar().addMenu("日志")
         log_menu.addAction("导出日志…", self._on_export_log)
 
@@ -254,6 +300,7 @@ class MainWindow(QMainWindow):
             return
         try:
             self._client.start_measurement()
+            self.connection_panel.set_status("● 测量中","green")
             self._on_log("测量已启动")
         except CanoeError as exc:
             self._on_log(f"启动测量失败：{exc}")
@@ -273,6 +320,7 @@ class MainWindow(QMainWindow):
         if self._service:
             self._service.reset()
         self.active_table.refresh([])
+        self.connection_panel.set_status("● 已连接","green")
         self._on_log("测量已停止，活动故障表已清空")
 
     # ---- DBC / 注入点 ----
@@ -560,6 +608,7 @@ class MainWindow(QMainWindow):
             return
         if self._service:
             self._service.stop_worker()
+        self._save_layout()
         event.accept()
 
     def _on_export_log(self) -> None:
@@ -612,6 +661,14 @@ class MainWindow(QMainWindow):
         self.tech_log_view.append(f"[{ts}] {msg}")
 
     def _on_log(self, msg: str) -> None:
+        if any(term in msg for term in ("失败","中止","无法","未连接","请先","未确认","未完成","已更改")):
+            self._show_log.setChecked(True)
+            self.log_tabs.setCurrentIndex(0)
+            if self.log_tabs.height()<47:
+                self._toggle_log()
         ts = datetime.now().strftime("%H:%M:%S")
         self.log_view.append(f"[{ts}] {msg}")
+        self.log_tabs.setTabToolTip(0,msg)
+        if self.log_tabs.height()<47:
+            self._log_size.setToolTip(msg)
         logging.getLogger("fi_panel").info(msg)

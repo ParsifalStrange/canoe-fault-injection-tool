@@ -353,8 +353,12 @@ class FaultService:
             k = i
             if (req.fault_type == FaultType.SIGNAL_OVERRIDE
                 and getattr(self._client,"uses_verified_signal_override",False) is True
-                and self._client.latch_for(req)):
-                k = (req.bus,req.message_name)
+                and not self._is_demo_velocity(req)
+                and not self._is_demo_signal(req,"IgnitionStatus")):
+                if self._client.latch_for(req):
+                    k = (req.bus,req.message_name)
+                elif hasattr(self._client,"write_verified_group"):
+                    k = ("direct",req.bus)
             grouped.setdefault(k,[]).append(s)
         return list(grouped.values())
 
@@ -370,7 +374,13 @@ class FaultService:
                 raise FaultError(self._last_message or "写入未确认")
             return [fid]
         ids = [(a.fault_id if (a:=self._active_signal(s.req)) else uuid.uuid4().hex[:12]) for s in rows]
-        previous = self._client.write_latched([(s.req,s.req.value,None) for s in rows])
+        updates=[(s.req,s.req.value,None) for s in rows]
+        if self._client.latch_for(rows[0].req):
+            previous=self._client.write_latched(updates)
+        else:
+            occupied=[original[0] for fid,(_,original) in self._verified_signals.items()
+                      if fid not in ids and original[0] is not None]
+            previous=self._client.write_verified_group(updates,occupied=occupied)
         for fid, s, baseline in zip(ids,rows,previous,strict=True):
             self._verified_signals.setdefault(fid,(s.req,baseline))
             self._register_active(s.req,fid,s.req.value)
@@ -383,7 +393,11 @@ class FaultService:
             if fid in self._active:
                 raise FaultError(self._last_message or "恢复未确认")
             return
-        self._client.write_latched([(s.req,None,self._verified_signals[s.fid][1]) for s in rows])
+        updates=[(s.req,None,self._verified_signals[s.fid][1]) for s in rows]
+        if self._client.latch_for(rows[0].req):
+            self._client.write_latched(updates)
+        else:
+            self._client.write_verified_group(updates)
         for s in rows:
             del self._verified_signals[s.fid]
             self._remove_active(s.fid)

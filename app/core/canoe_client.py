@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import math
 from decimal import Decimal, InvalidOperation
+from dataclasses import dataclass
 import re
 import shutil
 import threading
@@ -107,6 +108,19 @@ class CanoeClient(ABC):
 
     def set_demo_velocity(self, value: int) -> int:
         raise CanoeError("当前客户端不支持示例车速控件")
+
+
+@dataclass
+class _SignalWrite:
+    name: str
+    target: Any
+    attribute: str
+    owner: Any
+    write_attr: str
+    expected: Any
+    binding: tuple | None
+    raw: bool
+    previous: Any
 
 
 class RealCanoeClient(CanoeClient):
@@ -573,20 +587,13 @@ class RealCanoeClient(CanoeClient):
             raise CanoeError(f"{exc}，已回退至上一次输入") from exc
         return original
 
-    def apply_verified_signal(self, req: FaultRequest, value: Any, *, restore=None, occupied=()):
-        """Write through a mapped simulation input or CANoe's signal API and verify readback."""
-        self._ensure_connected()
-        app = self._thread_app()
-        if int(app.Configuration.OnlineSetup.WorkingMode) not in SIMULATED_BUS_MODES or not app.Measurement.Running:
-            raise CanoeError("信号覆盖需要已启动测量的 Simulated Bus 工程")
+    def _prepare_signal_write(self, app, req, value, restore, occupied):
         target_name = f"{req.bus or 'CAN1'} / {req.message_name}.{req.signal_name}"
         match = re.fullmatch(r"CAN\s*([1-9][0-9]*)", (req.bus or "CAN1").strip(), re.I)
         if not match:
             raise CanoeError(f"无法识别 CAN 通道：{req.bus}")
         try:
             channel = int(match[1])
-            if self.latch_for(req):
-                return self.write_latched([(req,value,restore)])[0]
             target = app.Bus.GetSignal(channel, req.message_name, req.signal_name)
             if restore is None:
                 binding = self._signal_input_binding(channel, req.message_name, req.signal_name)
@@ -620,37 +627,86 @@ class RealCanoeClient(CanoeClient):
                 write_attr = attribute
                 available = getattr(owner, write_attr)
 
-            setattr(owner, write_attr, expected)
-            deadline = time.monotonic() + 1.8
-            matched_at = None
-            verified = False
-            try:
-                while time.monotonic() < deadline:
-                    if not app.Measurement.Running:
-                        raise CanoeError("读回期间 CANoe 测量已停止")
-                    seen = getattr(target, attribute)
-                    matches = seen == expected if raw else math.isclose(seen, expected, rel_tol=1e-9, abs_tol=1e-9)
-                    if target.IsOnline and matches:
-                        if matched_at is None:
-                            matched_at = time.monotonic()
-                        elif time.monotonic() - matched_at >= 0.15:
-                            verified = True
-                            return binding, raw, available
-                    else:
-                        matched_at = None
-                    time.sleep(MEASUREMENT_STATUS_POLL_S)
-                source = "::".join(binding) if binding else "CANoe 信号接口"
-                raise CanoeError(f"{target_name} 写入 {source} 后未读到稳定的 {expected}，当前读值为 {seen}")
-            finally:
-                if not verified and app.Measurement.Running and int(app.Configuration.OnlineSetup.WorkingMode) in SIMULATED_BUS_MODES:
-                    self._ensure_connected()
-                    setattr(owner, write_attr, available)
+            return _SignalWrite(target_name,target,attribute,owner,write_attr,expected,binding,raw,available)
         except CanoeError:
             raise
         except (InvalidOperation, TypeError, ValueError, OverflowError) as exc:
             raise CanoeError(f"{target_name} 的输入值无效：{exc}") from exc
         except Exception as exc:
             raise CanoeError(f"{target_name} 无法通过当前工程写入或读回：{exc}") from exc
+
+    def apply_verified_signal(self, req: FaultRequest, value: Any, *, restore=None, occupied=()):
+        self._ensure_connected()
+        if self.latch_for(req):
+            return self.write_latched([(req,value,restore)])[0]
+        return self.write_verified_group([(req,value,restore)],occupied=occupied)[0]
+
+    def write_verified_group(self,updates,*,occupied=()):
+        """Stage one timestamp, then sample all its targets during a shared stability interval."""
+        self._ensure_connected()
+        app=self._thread_app()
+        def ready():
+            return (int(app.Configuration.OnlineSetup.WorkingMode) in SIMULATED_BUS_MODES
+                    and app.Measurement.Running)
+        if not ready():
+            raise CanoeError("信号覆盖需要已启动测量的 Simulated Bus 工程")
+        occupied=set(occupied)
+        pending=[]
+        for req,value,restore in updates:
+            item=self._prepare_signal_write(app,req,value,restore,occupied)
+            if item.binding:
+                if item.binding in occupied:
+                    raise CanoeError(f"{item.name} 与另一活动故障共用工程控制输入")
+                occupied.add(item.binding)
+            pending.append(item)
+        self._ensure_connected()
+        if not ready():
+            raise CanoeError("下发前工程或测量状态发生变化")
+        written=[]
+        try:
+            for item in pending:
+                written.append(item)
+                setattr(item.owner,item.write_attr,item.expected)
+            matched_at=None
+            deadline=time.monotonic()+1.8
+            reason="未读到稳定信号"
+            while time.monotonic()<deadline:
+                if not ready():
+                    raise CanoeError("读回期间工程或测量状态发生变化")
+                differences=[]
+                for item in pending:
+                    seen=getattr(item.target,item.attribute)
+                    matches=(seen==item.expected if item.raw else
+                             math.isclose(seen,item.expected,rel_tol=1e-9,abs_tol=1e-9))
+                    if not item.target.IsOnline or not matches:
+                        differences.append(f"{item.name} 预期 {item.expected}，读回 {seen}，在线 {bool(item.target.IsOnline)}")
+                now=time.monotonic()
+                if differences:
+                    matched_at=None
+                    reason="；".join(differences)
+                elif matched_at is None:
+                    matched_at=now
+                elif now-matched_at>=0.15:
+                    self._ensure_connected()
+                    return [(item.binding,item.raw,item.previous) for item in pending]
+                time.sleep(MEASUREMENT_STATUS_POLL_S)
+            raise CanoeError("连续读回未通过："+reason)
+        except Exception as exc:
+            failed=[]
+            try:
+                self._ensure_connected()
+                if not ready():
+                    raise CanoeError("测量已停止或模式已改变")
+                for item in reversed(written):
+                    try:
+                        setattr(item.owner,item.write_attr,item.previous)
+                    except Exception as rollback:
+                        failed.append(f"{item.name} {rollback}")
+            except Exception as rollback:
+                failed.append(str(rollback))
+            if failed:
+                raise CanoeError(f"{exc}，回退未确认："+"；".join(failed)) from exc
+            raise CanoeError(f"写入或读回失败：{exc}。已尝试回退本次输入") from exc
 
     def verify_held(self, reqs):
         self._ensure_connected()
