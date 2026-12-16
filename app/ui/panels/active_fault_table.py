@@ -4,10 +4,11 @@ from __future__ import annotations
 import time
 from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QEvent
 from app.ui.layout import ShortLabel
+from app.ui.number_input import IntegerInput
 from app.ui.panels.queue_table import QueueTable
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QSizePolicy,
-    QStyledItemDelegate, QLineEdit, QPushButton, QComboBox, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+    QStyledItemDelegate, QLineEdit, QPushButton, QComboBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from app.core.models import FAULT_TYPE_LABELS, TriggerMode, ValueKind, FaultType
 
 _COLUMNS = ["步骤 / ID","总线","报文 · 信号","输入值","计划开始","持续时间","实际下发","状态","剩余","操作","最新 CRC / RC"]
@@ -112,12 +113,10 @@ class ActiveFaultTable(QWidget):
         self.case_pick.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
         self.case_pick.setMinimumWidth(72)
         self.case_pick.setToolTip("切换当前编辑的用例，开始用例仍从所选批次第一条执行")
-        self.time_box=QSpinBox()
-        self.time_box.setRange(0,2147483647)
+        self.time_box=IntegerInput(0, 2147483647)
         self.time_box.setPrefix("开始 ")
         self.time_box.setSuffix(" ms")
         self.time_box.setToolTip("相对用例起点的毫秒数。相同开始时间的信号一起下发")
-        self.time_box.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.time_box.setFixedWidth(146)
         self.add_step=QPushButton("添加信号")
         self.add_step.setToolTip("将右侧信号加入当前用例副本，沿用选中行开始时间可同时下发")

@@ -1,9 +1,10 @@
 """CRC rule form. Presets are never selected from a field name alone."""
-from PyQt6.QtWidgets import (QDialog, QComboBox, QCheckBox, QLineEdit, QSpinBox, QPushButton,
+from PyQt6.QtWidgets import (QDialog, QComboBox, QCheckBox, QLineEdit, QPushButton,
                              QFormLayout, QHBoxLayout, QVBoxLayout, QScrollArea, QLabel,
                              QWidget, QMessageBox)
 from ...core.protection import ALGORITHMS, CUSTOM, Checker, Rule, candidates
 from ..layout import ShortLabel
+from ..number_input import IntegerInput
 
 
 class RuleDialog(QDialog):
@@ -34,8 +35,7 @@ class RuleDialog(QDialog):
         scroll.setWidget(fields)
         form = QFormLayout(fields)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.channel = QSpinBox()
-        self.channel.setRange(1, 65535)
+        self.channel = IntegerInput(1, 65535)
         self.channel.setValue(r.channel)
         form.addRow('CAN 通道号' if self.tx else '日志通道号', self.channel)
 

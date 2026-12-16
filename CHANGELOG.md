@@ -2,10 +2,13 @@
 
 [项目首页](README.md) · [全部 Releases](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [所有标签](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tags)
 
-本仓库按 7 份本地发布快照建立版本记录。下表日期为原版本的本地文件日期，Git 提交和 Release 创建时间对应本次归档。Windows x64 包包含运行环境，完整解压后可直接启动。
+本仓库保留各版源码快照。下表日期为原版本的本地文件日期，Git 提交和 Release 创建时间对应本次归档。Windows x64 包包含运行环境，完整解压后可直接启动。
 
 | 版本 | 原版日期 | 主要变化 | 操作说明 | 下载 |
 | --- | --- | --- | --- | --- |
+| [v2.6.2](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.6.2) | 2026-12-16 | 统一数字输入，移除上下按钮 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.6.2/使用说明_2.6.2.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.2/CANoe-Fault-Injection-Tool-v2.6.2-Windows-x64.zip) |
+| [v2.6.1](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.6.1) | 2026-12-16 | TxBench 手动干扰示例 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.6.1/使用说明_2.6.1.txt) | [源码](https://github.com/ParsifalStrange/canoe-fault-injection-tool/archive/refs/tags/v2.6.1.zip) |
+| [v2.6](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.6) | 2026-12-16 | 发送端 CRC 与计数器自动更新 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.6/使用说明_2.6.txt) | [源码](https://github.com/ParsifalStrange/canoe-fault-injection-tool/archive/refs/tags/v2.6.zip) |
 | [v2.5](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.5) | 2026-12-15 | CRC 与滚动计数器校验 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.5/使用说明_2.5.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.5/CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip) |
 | [v2.4](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.4) | 2026-12-14 | 输入值、时间与顺序编辑 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.4/使用说明_2.4.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.4/CANoe-Fault-Injection-Tool-v2.4-Windows-x64.zip) |
 | [v2.3.1](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.3.1) | 2026-12-14 | 表格内编辑持续时间 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.3.1/使用说明_2.3.1.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.3.1/CANoe-Fault-Injection-Tool-v2.3.1-Windows-x64.zip) |
@@ -16,14 +19,30 @@
 
 ## 核对下载文件
 
-以 v2.5 为例，在下载目录运行以下 PowerShell 命令。将输出与该版本记录的 SHA-256 对照，或下载同一 Release 中的 .sha256 文件进行比较。
+以 v2.6.2 为例，在下载目录运行以下 PowerShell 命令。将输出与该版本记录的 SHA-256 对照，或下载同一 Release 中的 .sha256 文件进行比较。
 
 ```powershell
-$zip = "CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip"
+$zip = "CANoe-Fault-Injection-Tool-v2.6.2-Windows-x64.zip"
 (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
 ```
 
-v2.0 的 GitHub 包已移除一份与通用演示无关的项目专用数据库及其配置，使用下面的摘要校验发布副本。其余版本使用本地原始发布包。各版本解压目录中后来添加的个人用例、测量日志与本地数据库未纳入发布。
+v2.0 的 GitHub 包已移除一份与通用演示无关的项目专用数据库及其配置，使用下面的摘要校验发布副本。其余已发布的安装包使用本地发布快照。各版本解压目录中后来添加的个人用例、测量日志与本地数据库未纳入发布。
+
+## v2.6.2 · 数字直接输入
+
+干扰次数、收发规则通道号、计划开始时间和缺失时长输入框统一采用键盘输入。滚轮只滚动页面。干扰次数输入 -1 后按回车显示“无限”。
+
+[发布页](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/tag/v2.6.2) · [与上版对比](https://github.com/ParsifalStrange/canoe-fault-injection-tool/compare/v2.6.1...v2.6.2) · [校验文件](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.2/CANoe-Fault-Injection-Tool-v2.6.2-Windows-x64.zip.sha256)
+
+SHA-256  `6cdf460b2d67a0c97fd1f273289c3f089bc9049d8bb6d2939cea18c6ab401a55`
+
+## v2.6.1 · TxBench 手动干扰示例
+
+在内置示例中检查 CRC 和计数器异常，支持按帧计数、定时结束和手动恢复。原始帧复核用于确认结果。
+
+## v2.6 · 发送端 CRC 与计数器
+
+新增发送规则、按 DBC 指纹匹配、离线自测及 CANoe Simulated Bus 工作副本适配。
 
 ## v2.5 · CRC 与滚动计数器校验
 

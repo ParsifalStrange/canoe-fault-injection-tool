@@ -6,7 +6,9 @@
 
 面向 CANoe 仿真测试和软件验证人员。工具用 DBC 识别测试信号，按计划执行单条输入、手动队列或多条用例，记录下发、读回和恢复过程。v2.5 增加原始报文校验，支持从 ASC、BLF 日志检查应用层 CRC 与滚动计数器。
 
-[下载 v2.5 Windows x64 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.5/CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip) · [全部 7 个版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [版本对照与校验值](CHANGELOG.md) · [操作手册](使用说明_2.5.txt) · [开发与测试](docs/development.md)
+[下载 v2.6.2 Windows x64 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.2/CANoe-Fault-Injection-Tool-v2.6.2-Windows-x64.zip) · [所有发布版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [版本对照与校验值](CHANGELOG.md) · [操作手册](使用说明_2.6.2.txt) · [开发与测试](docs/development.md)
+
+**v2.6.2** 支持直接输入干扰次数、CRC 通道号和时间。输入 `-1` 并确认即可恢复“无限”。滚动页面时，数值保持不变。
 
 ![v2.5 的活动故障表。点火状态保持 6 秒，车速在第 3 秒从 80 改为 30](docs/images/schedule.png)
 
@@ -72,7 +74,7 @@
 | 0.040 s | 同上 | 1 | 2 | 计数器重复 |
 | 0.050 s | 同上 | 4 | 2 | 计数器跳变 |
 
-- 工具按名称提示候选字段。项目通信规范决定算法、覆盖范围、固定 Data ID 和计数区间。支持 11 种 CRC 预设和自定义参数，可单独启用 CRC 或计数器。
+- 工具按名称提示候选字段。项目通信规范决定算法、覆盖范围、固定 Data ID 和计数区间。支持 12 种 CRC 预设和自定义参数，可单独启用 CRC 或计数器。
 - 默认 `testTFS.dbc` 没有 CRC 字段。练习编辑时请加载 `CRC_Demo.dbc`，导入配套 JSON 后打开 `example.asc`。规则按 DBC 内容的 SHA-256 指纹区分。
 - **跟踪 ASC** 从当前文件末尾读取新增完整记录。活动故障表显示该通道、该报文最近一帧的结果。完整报告和规则快照保存在 `logs/crc/`。
 - 当前实现只读分析应用层数据，未实现发送端 CRC 自动重算、ARXML 解析或完整 AUTOSAR E2E 状态机。判断 ECU 是否接受输入，仍需检查被测功能输出和预期行为。
@@ -88,7 +90,7 @@
 
 ## 版本与维护
 
-[版本历史](CHANGELOG.md)列出 v2.0、v2.1、v2.2、v2.3、v2.3.1、v2.4 和 v2.5 的标签、功能变化与下载入口。版本按指定目录中的发布快照重建，Git 提交时间对应归档操作，原版日期单独列出。
+[版本历史](CHANGELOG.md)收录 v2.0 至 v2.6.2 的源码标签、变更及下载入口。
 
 当前源码的模块职责、测试指令、工程副本和日志路径见 [开发与测试](docs/development.md)。项目包含 Windows 运行环境和第三方依赖的使用说明。使用工程样例和分发文件时，请遵守对应组件的授权条件。
 

@@ -6,7 +6,9 @@
 
 CANoe 시뮬레이션과 소프트웨어 검증을 위한 Windows 도구입니다. DBC를 기준으로 테스트 입력을 신호에 연결하고, 단일 입력부터 수동 대기열과 여러 테스트 케이스까지 실행합니다. 각 입력의 전송 시점, 다시 읽은 값, 원래 값으로의 복원 결과를 기록합니다. v2.5부터는 ASC와 BLF 로그의 원시 프레임에서 응용 계층 CRC와 롤링 카운터도 검사할 수 있습니다.
 
-[Windows x64용 v2.5 무설치 패키지 다운로드](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.5/CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip) · [전체 릴리스 7개](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [변경 이력 및 체크섬](CHANGELOG.md) · [사용 설명서](使用说明_2.5.txt) · [개발 및 테스트](docs/development.md)
+[Windows x64용 v2.6.2 무설치 패키지 다운로드](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.2/CANoe-Fault-Injection-Tool-v2.6.2-Windows-x64.zip) · [전체 릴리스](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [변경 이력 및 체크섬](CHANGELOG.md) · [사용 설명서](使用说明_2.6.2.txt) · [개발 및 테스트](docs/development.md)
+
+**v2.6.2**에서는 간섭 횟수, CRC 채널 번호와 시간을 직접 입력합니다. `-1`을 입력하고 확인하면 횟수 제한이 해제됩니다. 스크롤할 때 입력값은 바뀌지 않습니다.
 
 프로그램 화면과 링크된 설명서는 중국어로 제공됩니다. 아래 절차에서는 화면에서 버튼을 쉽게 찾을 수 있도록 중국어 이름과 한국어 뜻을 함께 표기했습니다.
 
@@ -74,10 +76,10 @@ CANoe에 연결하려면 PC에 유효한 라이선스가 있는 CANoe가 설치�
 | 0.040초 | `BenchStatus` · `0x321` | 1 | 2 | 카운터 값 반복 |
 | 0.050초 | `BenchStatus` · `0x321` | 4 | 2 | 카운터 순서 건너뜀 |
 
-- 도구는 신호 이름을 바탕으로 필드 후보를 제안합니다. 프로젝트 통신 사양에 따라 알고리즘, 검사 대상 바이트, 고정 Data ID 및 카운터 범위를 설정하세요. CRC 기본 설정 11종과 사용자 지정 매개변수를 지원합니다. CRC와 카운터 검사는 각각 켜거나 끌 수 있습니다.
+- 도구는 신호 이름을 바탕으로 필드 후보를 제안합니다. 프로젝트 통신 사양에 따라 알고리즘, 검사 대상 바이트, 고정 Data ID 및 카운터 범위를 설정하세요. CRC 기본 설정 12종과 사용자 지정 매개변수를 지원합니다. CRC와 카운터 검사는 각각 켜거나 끌 수 있습니다.
 - 기본 `testTFS.dbc`에는 CRC 필드가 없습니다. 규칙 편집을 연습하려면 `CRC_Demo.dbc`를 불러오고 해당 JSON 규칙을 가져온 뒤 `example.asc`를 엽니다. 도구는 DBC 파일 내용의 SHA-256 해시로 규칙을 구분합니다.
 - **跟踪 ASC**(ASC 추적)는 현재 파일의 끝에서 시작해 새로 기록이 완료된 행만 읽습니다. 활성 결함 표에는 해당 채널과 메시지의 최신 프레임 결과가 표시됩니다. 전체 보고서와 검사에 사용한 규칙은 `logs/crc/`에 저장됩니다.
-- 검사 모듈은 응용 계층 데이터를 읽기 전용으로 분석합니다. v2.5에서는 송신 CRC 자동 재계산, ARXML 분석, 전체 AUTOSAR E2E 상태 기계를 지원하지 않습니다. ECU가 입력을 수용했는지 판단하려면 실제 기능 응답을 예상 동작과 비교해야 합니다.
+- 오프라인 시뮬레이션과 CANoe Simulated Bus 작업 복사본에서 송신 카운터와 CRC를 자동으로 갱신할 수 있습니다. 수동 간섭 예제는 기본 제공 TxBench에서만 동작합니다. 수신 검사는 기록된 프레임을 읽기만 합니다. ARXML 분석과 전체 AUTOSAR E2E 상태 기계는 지원하지 않습니다.
 
 ## 결과 해석
 
@@ -90,7 +92,7 @@ CANoe에 연결하려면 PC에 유효한 라이선스가 있는 CANoe가 설치�
 
 ## 버전 및 유지보수
 
-[변경 이력](CHANGELOG.md)에서 v2.0, v2.1, v2.2, v2.3, v2.3.1, v2.4, v2.5의 태그와 변경 사항, 다운로드 링크를 확인할 수 있습니다. 각 릴리스의 스냅샷으로 Git 이력을 재구성했습니다. 커밋 날짜는 보관 작업을 진행한 날짜이며, 원래 릴리스 날짜는 변경 이력에 별도로 기록했습니다.
+[변경 이력](CHANGELOG.md)에서 v2.0부터 v2.6.2까지의 소스 태그, 변경 사항과 다운로드 링크를 확인할 수 있습니다.
 
 모듈별 역할, 테스트 명령어, 프로젝트 복사본과 로그 위치는 [개발 및 테스트](docs/development.md)를 참고하세요. Windows 패키지에는 Python 실행 환경과 외부 라이브러리가 포함됩니다. 예제와 구성 요소를 사용하거나 배포할 때는 각 라이선스 조건을 확인하세요.
 

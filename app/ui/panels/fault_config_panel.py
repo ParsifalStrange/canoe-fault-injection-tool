@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt, QEvent, pyqtSignal
 from app.ui.layout import ShortLabel
+from app.ui.number_input import IntegerInput
 from PyQt6.QtWidgets import (
     QGridLayout,
     QFrame,
@@ -14,7 +15,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -98,8 +98,7 @@ class FaultConfigPanel(QWidget):
         self._duration_edit=QLineEdit()
         self._duration_edit.setPlaceholderText("定时触发时填写")
         self._mode_combo=combo(DISTURBANCE_MODES)
-        self._count_spin=QSpinBox()
-        self._count_spin.setRange(-1,1_000_000)
+        self._count_spin=IntegerInput(-1, 1_000_000)
         self._count_spin.setSpecialValueText("无限")
         self._count_spin.setValue(-1)
         self._note_edit=QLineEdit()
@@ -129,7 +128,7 @@ class FaultConfigPanel(QWidget):
         self._layout_key=None
         self._type_combo.currentIndexChanged.connect(self._reflow)
         self._mode_combo.currentIndexChanged.connect(self._reflow)
-        self._count_spin.setToolTip("TxBench 按输出帧数计数，定时和帧数同时设置时先到先停")
+        self._count_spin.setToolTip("输入帧数，-1 表示无限。定时和帧数同时设置时先到先停")
         self._trigger_combo.currentIndexChanged.connect(self._trigger_changed)
         self.scroll.viewport().installEventFilter(self)
         self._trigger_changed()

@@ -28,6 +28,7 @@ from app.core.canoe_client import CanoeError, create_client
 from app.core.case_manager import CaseManager
 from app.core.manual_queue import manual_steps
 from app.ui.case_editor import CaseEditor
+from app.ui.number_input import ask_duration
 from app.core.case_library import CaseLibrary
 from app.core.write_log import WriteReader,load_log_tail
 from app.ui.dialogs.case_library import LibraryDialog
@@ -824,9 +825,7 @@ class MainWindow(QMainWindow,CaseEditor):
         except ValueError as exc:
             if "缺少持续时间" not in str(exc):
                 raise
-            ms,ok=QInputDialog.getInt(self,"补充缺失的时间",
-                      "本次所选用例中，无时长的中间步骤使用多少毫秒？末步留空会保持到结束。",
-                      1000,1,2147483647)
+            ms,ok=ask_duration(self)
             if not ok:
                 return None
             defaults["ms"]=ms

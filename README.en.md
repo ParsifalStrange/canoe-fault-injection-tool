@@ -6,7 +6,9 @@
 
 This Windows tool helps engineers run repeatable tests in CANoe simulations. It maps inputs to signals in a DBC, schedules individual changes or entire test batches, and records each write, readback and restoration attempt. Version 2.5 also checks application-layer CRCs and rolling counters in raw ASC and BLF traces.
 
-[Download v2.5 for Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.5/CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip) · [All seven releases](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [Changelog and checksums](CHANGELOG.md) · [User manual](使用说明_2.5.txt) · [Development and tests](docs/development.md)
+[Download v2.6.2 for Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.2/CANoe-Fault-Injection-Tool-v2.6.2-Windows-x64.zip) · [All releases](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [Changelog and checksums](CHANGELOG.md) · [User manual](使用说明_2.6.2.txt) · [Development and tests](docs/development.md)
+
+**v2.6.2** lets you type the frame count, CRC channel and time directly. Enter `-1` to restore unlimited frames. Scrolling leaves these values unchanged.
 
 The application and linked manuals are in Chinese. The steps below include the Chinese control labels so you can find them in the interface.
 
@@ -74,10 +76,10 @@ The example contains 16 frames. Eleven pass, two establish the initial counter v
 | 0.040 s | `BenchStatus` · `0x321` | 1 | 2 | Repeated counter |
 | 0.050 s | `BenchStatus` · `0x321` | 4 | 2 | Counter jump |
 
-- The tool suggests fields by name. Use your communication specification to set the algorithm, covered bytes, fixed Data ID and counter range. Choose from 11 CRC presets or define custom parameters. CRC and counter checks can run independently.
+- The tool suggests fields by name. Use your communication specification to set the algorithm, covered bytes, fixed Data ID and counter range. Choose from 12 CRC presets or define custom parameters. CRC and counter checks can run independently.
 - The default `testTFS.dbc` has no CRC field. To practice editing rules, load `CRC_Demo.dbc`, import the matching JSON and open `example.asc`. The tool associates rules with the SHA-256 fingerprint of the DBC contents.
 - **跟踪 ASC** (follow ASC) starts at the end of the file and reads complete records as they arrive. The active faults table shows the latest frame result for each matching channel and message. Full reports and rule snapshots are saved in `logs/crc/`.
-- Analysis is read-only. Version 2.5 does not recalculate outgoing CRCs, parse ARXML or implement a full AUTOSAR E2E state machine. To determine whether an ECU accepted an input, compare its functional response with the expected behavior.
+- The sender can update counters and CRCs offline or in a CANoe Simulated Bus working copy. Manual disturbance examples run only in the bundled TxBench. Receive checks read the recorded frames. ARXML parsing and the full AUTOSAR E2E state machine remain unsupported.
 
 ## Interpret the results
 
@@ -90,7 +92,7 @@ The example contains 16 frames. Eleven pass, two establish the initial counter v
 
 ## Versions and maintenance
 
-The [changelog](CHANGELOG.md) links to v2.0, v2.1, v2.2, v2.3, v2.3.1, v2.4 and v2.5. The Git history was reconstructed from release snapshots. Commit dates reflect the archival work. The changelog lists the original release dates separately.
+The [changelog](CHANGELOG.md) lists source tags, changes and downloads from v2.0 through v2.6.2.
 
 See [Development and tests](docs/development.md) for the code structure, test commands, project copies and log locations. The Windows packages include a Python runtime and third-party dependencies. Follow the applicable licenses when using or distributing the examples and components.
 
