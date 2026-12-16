@@ -331,6 +331,12 @@ def make_plan(rows, dbc, choose=None, default_ms=None):
             groups.append((i,r.get("step"),start,duration,inputs))
         except (ValueError, TypeError) as exc:
             raise ValueError(f"第 {i} 行：{exc}") from exc
+    note_index=next((i for i,h in enumerate(headers) if key(h) in ("备注","note")),None)
+    if note_index is not None:
+        notes={i:cells[note_index] for _,i,_,cells in body}
+        for i,_,_,_,inputs in groups:
+            for req,_ in inputs:
+                req.note=notes[i]
     steps,cursor,prev_group,prev_time = [],0,None,0
     following = [None]*len(groups)
     for j in range(len(groups)-2,-1,-1):
@@ -357,6 +363,10 @@ def make_plan(rows, dbc, choose=None, default_ms=None):
             cursor = max(cursor or 0,start+length) if length is not None else None
         except ValueError as exc:
             raise ValueError(f"第 {i} 行：{exc}") from exc
+    return normalize_steps(steps)
+
+
+def normalize_steps(steps):
     steps.sort(key=lambda s:s.start_ms)
     last_by_target = {}
     for step in steps:

@@ -131,6 +131,7 @@ class RealCanoeClient(CanoeClient):
     """
 
     uses_verified_signal_override = True
+    group_demo_inputs = True
 
     def __init__(self) -> None:
         self._app = None
@@ -489,6 +490,8 @@ class RealCanoeClient(CanoeClient):
     def _discover_input(self, channel: int, message: str, signal: str):
         if self._demo_velocity and channel == 1:
             controls = {
+                ("EngineStatus", "Velocity"): "Velocity",
+                ("EngineStatus", "IgnitionStatus"): "IgnitionStart",
                 ("LockingRq", "LockRequest"): "LockRq",
                 ("LockingState", "LockState"): "LockRq",
                 ("WindowRq", "WindowRequest"): "WindowRequest",
@@ -617,7 +620,7 @@ class RealCanoeClient(CanoeClient):
             pass
         return ""
 
-    def _prepare_signal_write(self, app, req, value, restore, occupied):
+    def _prepare_signal_write(self, app, req, value, restore, occupied, changing_engine=False):
         target_name = f"{req.bus or 'CAN1'} / {req.message_name}.{req.signal_name}"
         match = re.fullmatch(r"CAN\s*([1-9][0-9]*)", (req.bus or "CAN1").strip(), re.I)
         if not match:
@@ -638,7 +641,7 @@ class RealCanoeClient(CanoeClient):
                 expected = int(number) if raw else float(number)
                 if not math.isfinite(expected) or (raw and not -(1 << 63) <= expected < 1 << 64):
                     raise ValueError("数值超出 CANoe 表达范围")
-                if expected==1:
+                if expected==1 and not changing_engine:
                     reason=self._demo_lock_reason(app,req)
                     if reason:
                         raise CanoeError(f"{target_name} 无法保持解锁。{reason}")
@@ -692,8 +695,10 @@ class RealCanoeClient(CanoeClient):
             raise CanoeError("信号覆盖需要已启动测量的 Simulated Bus 工程")
         occupied=set(occupied)
         pending=[]
+        changing_engine=any(r.message_name=="EngineStatus" and r.signal_name in ("Velocity","IgnitionStatus")
+                            and r.bus.casefold()=="can1" for r,_,_ in updates)
         for req,value,restore in updates:
-            item=self._prepare_signal_write(app,req,value,restore,occupied)
+            item=self._prepare_signal_write(app,req,value,restore,occupied,changing_engine)
             if item.binding:
                 if item.binding in occupied:
                     raise CanoeError(f"{item.name} 与另一活动故障共用工程控制输入")

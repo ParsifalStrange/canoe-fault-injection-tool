@@ -45,12 +45,13 @@ class CaseManager:
     def export_csv(self, reqs: list[FaultRequest], path: str, *, manual=False) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=_FIELDS+(["manual_order"] if manual else []))
+            writer = csv.DictWriter(f, fieldnames=_FIELDS+(["manual_order","parallel_group"] if manual else []))
             writer.writeheader()
             for i,req in enumerate(reqs,1):
                 row=self._to_row(req)
                 if manual:
                     row["manual_order"]=i
+                    row["parallel_group"]=req.parallel_group
                 writer.writerow(row)
 
     def import_csv(self, path: str) -> list[FaultRequest]:
@@ -72,9 +73,9 @@ class CaseManager:
         wb = Workbook()
         ws = wb.active
         ws.title = "故障用例"
-        ws.append(_FIELDS+(["manual_order"] if manual else []))
+        ws.append(_FIELDS+(["manual_order","parallel_group"] if manual else []))
         for i,req in enumerate(reqs,1):
-            ws.append([self._to_row(req)[k] for k in _FIELDS]+([i] if manual else []))
+            ws.append([self._to_row(req)[k] for k in _FIELDS]+([i,req.parallel_group] if manual else []))
         wb.save(path)
 
     def import_excel(self, path: str) -> list[FaultRequest]:
@@ -159,6 +160,7 @@ class CaseManager:
             trigger_mode=TriggerMode(row.get("trigger_mode") or "immediate"),
             duration_ms=duration,
             start_ms=_int(row.get("start_ms")),
+            parallel_group=str(row.get("parallel_group") or ""),
             disturbance_mode=_int(row.get("disturbance_mode"), 0),
             disturbance_count=_int(row.get("disturbance_count"), -1),
             dry_run=str(row.get("dry_run")).strip().casefold() in {"true", "1", "yes", "是"},

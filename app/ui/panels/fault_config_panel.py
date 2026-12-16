@@ -138,6 +138,7 @@ class FaultConfigPanel(QWidget):
         self._inject_btn.setProperty("primary",True)
         self._inject_btn.setToolTip("只执行当前配置。整组故障请使用下方的开始用例或执行队列。")
         self._inject_btn.clicked.connect(self._on_inject)
+        self.case_add=False
         self._add_btn=QPushButton("加入队列")
         self._add_btn.setToolTip("把当前设置加入活动故障，拖动调整顺序后统一执行（Ctrl+Enter）")
         self._add_btn.setShortcut("Ctrl+Return")
@@ -154,9 +155,17 @@ class FaultConfigPanel(QWidget):
         super().resizeEvent(event)
         compact=self.width()<362
         self._inject_btn.setText("单条" if compact else "单条注入")
-        self._add_btn.setText("入队" if compact else "加入队列")
+        self.show_case_add(getattr(self,"case_add",False))
         self._stop_btn.setText("停止" if compact else "停止选中")
         self._recover_btn.setText("全恢复" if compact else "全部恢复")
+
+    def show_case_add(self,enabled):
+        self.case_add=enabled
+        compact=self.width()<362
+        self._add_btn.setText(("加用例" if compact else "加入用例") if enabled else
+                              ("入队" if compact else "加入队列"))
+        self._add_btn.setToolTip("加入当前用例副本，开始时间见活动故障栏（Ctrl+Enter）" if enabled else
+                                 "把当前设置加入活动故障，拖动调整顺序后统一执行（Ctrl+Enter）")
 
     def _trigger_changed(self):
         timed=self._selected_trigger_mode()==TriggerMode.TIMED

@@ -26,7 +26,8 @@ from PyQt6.QtWidgets import (
 from app import __version__
 from app.core.canoe_client import CanoeError, create_client
 from app.core.case_manager import CaseManager
-from app.core.manual_queue import manual_steps
+from app.core.manual_queue import manual_steps,group_range
+from app.ui.case_editor import CaseEditor
 from app.core.case_library import CaseLibrary
 from app.core.write_log import WriteReader,load_log_tail
 from app.ui.dialogs.case_library import LibraryDialog
@@ -49,13 +50,13 @@ class StateBridge(QObject):
     state_changed = pyqtSignal(object)  # ServiceState
 
 
-class MainWindow(QMainWindow):
+class MainWindow(QMainWindow,CaseEditor):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"CANoe 故障注入工具 v{__version__}")
         self.setWindowIcon(QIcon(ICON))
         self.setStyleSheet(THEME)
-        self._layout_settings=QSettings("FaultBench","Layout22")
+        self._layout_settings=QSettings("FaultBench","Layout23")
         self.setMinimumSize(580,400)
         screen=self.screen().availableGeometry()
         self.resize(min(1220,screen.width()-40),min(800,screen.height()-66))
@@ -89,6 +90,7 @@ class MainWindow(QMainWindow):
         self._connected_cfg = None
         self._build_ui()
         self._connect_signals()
+        self._setup_editor()
         self._project_dbc(str(DEMO_CFG))
         self._on_log("默认使用真实 CANoe。可先导入用例核对信号，连接并启动测量后点击“开始用例”。")
 
@@ -102,7 +104,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(7)
         self.connection_panel=ConnectionPanel()
         layout.addWidget(self.connection_panel)
-        self.body_splitter=PaneSplitter(V,"bodySplitter",[445,345,210])
+        self.body_splitter=PaneSplitter(V,"bodySplitter",[427,390,183])
         self.top_splitter=PaneSplitter(H,"topSplitter",[350,650])
         self.injection_tree=InjectionTree()
         self.fault_config=FaultConfigPanel()
@@ -147,6 +149,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_log(self):
         if self.log_tabs.height()<47:
+            self.active_table.fit_log(self.height()<500)
             available=self.body_splitter.height()-2*self.body_splitter.handleWidth()
             height=max(74,round(available*.23))
             upper=round((available-height)*.55)
@@ -155,6 +158,7 @@ class MainWindow(QMainWindow):
             self._fold_log()
 
     def _fold_log(self):
+        self.active_table.fit_log(False)
         space=self.body_splitter.height()-2*self.body_splitter.handleWidth()-32
         self.body_splitter.setSizes([round(space*.58),round(space*.42),32])
 
@@ -170,6 +174,7 @@ class MainWindow(QMainWindow):
             small=self.height()<500
             if small!=self._compact:
                 self._compact=small
+                self.active_table.fit_log(False)
                 if small:
                     self._normal_sizes=self.body_splitter.sizes()
                     self._fold_log()
@@ -223,7 +228,7 @@ class MainWindow(QMainWindow):
         self.injection_tree.item_selected.connect(self._on_item_selected)
 
         self.fault_config.inject_requested.connect(self._on_inject)
-        self.fault_config.enqueue_requested.connect(self._enqueue)
+        self.fault_config.enqueue_requested.connect(lambda r:self._edit_plan("add") if self.fault_config.case_add else self._enqueue(r))
         self.active_table.update_btn.clicked.connect(self._update_queued)
         self.active_table.remove_btn.clicked.connect(self._remove_queued)
         self.active_table._table.move_requested.connect(self._move_queued)
@@ -245,6 +250,8 @@ class MainWindow(QMainWindow):
 
     def _build_menu(self) -> None:
         case_menu = self.menuBar().addMenu("用例")
+        case_menu.addAction("批量导出到新表…",self._batch_export).setShortcut("Ctrl+Shift+E")
+        case_menu.addAction("另建手动队列",lambda:self._enqueue(self.fault_config.build_request()))
         case_menu.addAction("导出 CSV…", self._on_export_cases_csv)
         case_menu.addAction("导出 Excel…", self._on_export_cases_excel)
         case_menu.addAction("批量导入用例…", self._on_import_cases)
@@ -260,6 +267,7 @@ class MainWindow(QMainWindow):
         self._show_log.setChecked(True)
         self._show_log.setShortcut("F6")
         self._show_log.toggled.connect(self.log_tabs.setVisible)
+        self._show_log.toggled.connect(lambda visible:self.active_table.fit_log(visible and self.height()<500 and self.log_tabs.height()>=47))
         self._all_columns=view_menu.addAction("显示活动故障全部列")
         self._all_columns.setCheckable(True)
         self._all_columns.toggled.connect(self.active_table.show_all_columns)
@@ -386,6 +394,7 @@ class MainWindow(QMainWindow):
             self._on_log("DBC 已切换，请重新选择队列信号或导入用例")
         self.injection_tree.load_model(self._dbc_model)
         self.fault_config.set_target("","")
+        self._show_encoding_hint("","")
         if self._service:
             self._service.set_dbc_model(self._dbc_model)
         buses = [g["bus"] for g in self._dbc_model.build_bus_tree()]
@@ -394,6 +403,15 @@ class MainWindow(QMainWindow):
 
     def _on_item_selected(self, message_name: str, signal_name: str, bus: str) -> None:
         self.fault_config.set_target(message_name, signal_name, bus)
+        self._show_encoding_hint(message_name,signal_name)
+
+    def _show_encoding_hint(self,message,signal_name):
+        signal=self._dbc_model.get_signal(message,signal_name) if self._dbc_model and signal_name else None
+        binary=bool(signal and signal.length==1 and not signal.is_signed and signal.scale==1 and signal.offset==0)
+        self.fault_config._value_edit.setPlaceholderText("1 位信号，可编码 0 或 1" if binary else "输入故障值")
+        self.fault_config._value_edit.setToolTip("此 DBC 信号只有 1 位，无法发送 2 等其他值" if binary else "")
+        if binary:
+            self.fault_config._target_label.setText(f"{message} / {signal_name}  ·  1 位，0 或 1")
 
     # ---- 故障注入 ----
     def _on_inject(self, req: FaultRequest) -> None:
@@ -502,11 +520,12 @@ class MainWindow(QMainWindow):
     # ---- 用例 ----
     def _on_save_case(self, req: FaultRequest) -> None:
         path, _ = QFileDialog.getSaveFileName(
-            self, "保存用例", "configs/cases/", "YAML (*.yaml *.yml)"
+            self, "保存用例", "configs/cases/", "YAML (*.yaml *.yml)",options=QFileDialog.Option.DontConfirmOverwrite
         )
         if not path:
             return
         try:
+            self._check_output(path)
             self._case_manager.save(req, path)
             self._on_log(f"用例已保存：{path}")
         except Exception as exc:
@@ -527,15 +546,17 @@ class MainWindow(QMainWindow):
             self._on_log(f"加载用例失败：{exc}")
             return
         self.fault_config.apply_case(req)
+        self._show_encoding_hint(req.message_name,req.signal_name)
         self._on_log(f"用例已加载：{path}")
 
     def _on_export_cases_csv(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
-            self, "导出用例 CSV", "configs/cases/", "CSV (*.csv)"
+            self, "导出用例 CSV", "configs/cases/", "CSV (*.csv)",options=QFileDialog.Option.DontConfirmOverwrite
         )
         if not path:
             return
         try:
+            self._check_output(path)
             reqs = self._requests_to_export()
             self._case_manager.export_csv(reqs, path, manual=bool(self._queued))
             self._on_log(f"用例已导出（共 {len(reqs)} 条）：{path}")
@@ -544,11 +565,12 @@ class MainWindow(QMainWindow):
 
     def _on_export_cases_excel(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
-            self, "导出用例 Excel", "configs/cases/", "Excel (*.xlsx)"
+            self, "导出用例 Excel", "configs/cases/", "Excel (*.xlsx)",options=QFileDialog.Option.DontConfirmOverwrite
         )
         if not path:
             return
         try:
+            self._check_output(path)
             reqs = self._requests_to_export()
             self._case_manager.export_excel(reqs, path, manual=bool(self._queued))
             self._on_log(f"用例已导出（共 {len(reqs)} 条）：{path}")
@@ -580,6 +602,9 @@ class MainWindow(QMainWindow):
 
     def _import_paths(self,paths):
         added,failures=self._library.add(paths)
+        for entry in added:
+            for drafts in self._copies.values():
+                drafts.pop(entry.identity,None)
         self._library_action.setText(f"用例库 ({len(self._library.entries)})")
         for error in failures:
             self._on_log(f"导入失败：{error}")
@@ -605,7 +630,7 @@ class MainWindow(QMainWindow):
         if self._dbc_model is None:
             self._on_log("请先在左侧加载 DBC，再从用例库选择")
             return
-        dialog=LibraryDialog(self._library,self)
+        dialog=LibraryDialog(self._library,self,edited=self._drafts)
         if dialog.exec():
             self._load_entries(dialog.picked)
         dialog.deleteLater()
@@ -613,25 +638,18 @@ class MainWindow(QMainWindow):
     def _load_entries(self,entries):
         if not entries or self.active_table.busy or self._queued:
             return
-        prepared=[]
-        defaults={}
         try:
-            for entry in entries:
-                requests=self._case_manager.read_manual_queue(entry.rows)
-                if requests:
-                    steps=manual_steps(requests,self._dbc_model)
-                else:
-                    steps=self._prepare_rows(entry.rows,defaults)
-                if not steps:
-                    return
-                prepared.append((entry,steps,bool(requests)))
+            prepared=self._prepare_entries(entries)
         except Exception as exc:
-            self._import_error(f"{entry.label}：{exc}。所选批次未载入，原计划保持不变")
+            self._import_error(f"{exc}。所选批次未载入，原计划保持不变")
+            return
+        if not prepared:
             return
         self._batch_cancelled=False
         self._batch_advancing=False
         if len(prepared)==1 and prepared[0][2]:
-            self._show_queued([s.req for s in prepared[0][1]],0)
+            self._queue_source=entries[0]
+            self._show_queued([s.req for s in prepared[0][1]],0,initial=True)
             self._on_log(f"已载入可编辑的手动队列 {entries[0].label}")
             return
         self._batch=prepared
@@ -659,7 +677,8 @@ class MainWindow(QMainWindow):
         entry,steps,_=self._batch[self._batch_pos]
         self.active_table.set_plan(steps)
         self._batch_label()
-        self._inspect_step(steps[0])
+        self._sync_editor()
+        self._focus_step(0)
         self._on_log(f"当前用例 {self._batch_pos+1}/{len(self._batch)}  {entry.label}，共 {len(steps)} 项")
 
     def _next_case(self):
@@ -721,7 +740,8 @@ class MainWindow(QMainWindow):
         self._batch_label()
         self._run=None
         self.active_table.set_plan(steps)
-        self._inspect_step(steps[0])
+        self._sync_editor()
+        self._focus_step(0)
         self._log_technical_threadsafe(f"已导入 {name}，用例 {steps[0].req.related_case_id or '-'}，{len(steps)} 条")
         self._on_log(f"已导入 {name} {steps[0].req.related_case_id or ''}，共 {len(steps)} 条，"
                      f"{len({s.target for s in steps})} 个目标。请核对活动故障后点击“开始用例”。")
@@ -747,18 +767,25 @@ class MainWindow(QMainWindow):
             return make_plan(rows,self._dbc_model,choose,ms)
 
     def _can_edit(self):
-        if self.active_table.busy or self._stop_after or self._close_after:
+        if self.active_table.busy or self._stop_after or self._close_after or self._batch_advancing:
             self._on_log("执行或恢复期间队列已锁定")
             return False
         return True
 
-    def _show_queued(self,requests,index):
-        preview=manual_steps(requests,self._dbc_model)
+    def _show_queued(self,requests,index,initial=False):
+        cleaned=[replace(r,parallel_group="") if r.parallel_group and
+                       (i==0 or requests[i-1].parallel_group!=r.parallel_group) and
+                       (i+1==len(requests) or requests[i+1].parallel_group!=r.parallel_group)
+                       else r for i,r in enumerate(requests)]
+        preview=manual_steps(cleaned,self._dbc_model)
         if not self._queued:
             self._parked=list(self.active_table.steps)
-        self._queued=list(requests)
+        self._queued=cleaned
         self._run=None
         self.active_table.set_plan(preview,manual=True)
+        if self._queue_source and not initial:
+            self._drafts[self._queue_source.identity]=(preview,True)
+        self._sync_editor()
         table=self.active_table._table
         table.setCurrentCell(index,2)
         table.scrollToItem(table.item(index,2))
@@ -787,7 +814,7 @@ class MainWindow(QMainWindow):
         index=self._selected_queued()
         if index>=0:
             reqs=list(self._queued)
-            reqs[index]=self.fault_config.build_request()
+            reqs[index]=replace(self.fault_config.build_request(),parallel_group=reqs[index].parallel_group)
             try:
                 self._show_queued(reqs,index)
                 self._on_log(f"已更新手动队列第 {index+1} 项")
@@ -811,21 +838,32 @@ class MainWindow(QMainWindow):
         if not self._can_edit() or old==new or not (0<=old<len(self._queued) and 0<=new<len(self._queued)):
             return
         reqs=list(self._queued)
-        reqs.insert(new,reqs.pop(old))
-        self._show_queued(reqs,new)
+        a,b=group_range(reqs,old)
+        if a<=new<b:
+            return
+        left,right=group_range(reqs,new)
+        block=reqs[a:b]
+        del reqs[a:b]
+        index=left if new<old else right-len(block)
+        reqs[index:index]=block
+        self._show_queued(reqs,index+old-a)
         self._on_log(f"手动队列第 {old+1} 项移至第 {new+1} 项，已重新计算时间")
 
     def _inspect_step(self,s):
+        self.active_table.time_box.setValue(s.start_ms)
         self.injection_tree.reveal(s.req)
         if self._queued and self.active_table.manual_mode:
             index=next((i for i,row in enumerate(self.active_table.steps) if row is s),None)
             if index is not None and index<len(self._queued):
                 preview=self.fault_config._dry_run_check.isChecked()
                 self.fault_config.apply_case(self._queued[index])
+                self._show_encoding_hint(s.req.message_name,s.req.signal_name)
                 self.fault_config._dry_run_check.setChecked(preview)
                 return
         self.fault_config.apply_case(replace(s.req,duration_ms=s.duration_ms,
             trigger_mode=TriggerMode.TIMED if s.duration_ms else TriggerMode.MANUAL))
+
+        self._show_encoding_hint(s.req.message_name,s.req.signal_name)
 
     def _matches_connection(self):
         selected=(self.connection_panel.cfg_path(),self.connection_panel._mode_combo.currentData())
@@ -854,7 +892,7 @@ class MainWindow(QMainWindow):
             if manual and self.fault_config.confirm_enabled():
                 answer=QMessageBox.question(self,"确认执行队列",
                     f"按活动故障表顺序执行共 {len(steps)} 项？只确认这一次。\n"
-                    "定时项确认后计时，其他项保持并立即继续。可随时结束并恢复。")
+                    "同步组一起下发，按各自时长恢复。最长定时结束后继续，未定时项保持。")
                 if answer!=QMessageBox.StandardButton.Yes:
                     return
             if not manual and self._batch:
@@ -879,6 +917,7 @@ class MainWindow(QMainWindow):
             return
         self._run=None
         self._queued=[]
+        self._queue_source=None
         parked,self._parked=self._parked,[]
         self._batch_advancing=False
         if not parked:
@@ -886,8 +925,9 @@ class MainWindow(QMainWindow):
             self._batch_pos=0
         self.active_table.set_plan(parked)
         self._batch_label()
+        self._sync_editor()
         if parked:
-            self._inspect_step(parked[0])
+            self._focus_step(0)
             self._on_log("已清空手动队列，重新显示原导入计划")
 
     def closeEvent(self,event):
@@ -996,6 +1036,7 @@ class MainWindow(QMainWindow):
             if not state.plan_running:
                 run=self._run
                 self._run=None
+                self._sync_editor()
                 self.fault_config._add_btn.setEnabled(True)
                 if (not self._queued and not self._batch_cancelled and not run.error
                         and run.stop_reason in ("计划执行完毕","结束本条并继续")

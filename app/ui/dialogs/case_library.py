@@ -5,9 +5,9 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdi
 
 
 class LibraryDialog(QDialog):
-    def __init__(self,library,parent=None,selected=()):
+    def __init__(self,library,parent=None,selected=(),*,export=False,edited=()):
         super().__init__(parent)
-        self.setWindowTitle("用例库 · 勾选执行范围")
+        self.setWindowTitle("批量导出 · 勾选用例副本" if export else "用例库 · 勾选执行范围")
         self.resize(min(900,self.screen().availableGeometry().width()-30),
                     min(545,self.screen().availableGeometry().height()-64))
         self.library=library
@@ -27,7 +27,7 @@ class LibraryDialog(QDialog):
         top.addWidget(clear)
         layout.addLayout(top)
         self.table=t=QTableWidget(len(self.entries),5)
-        t.setHorizontalHeaderLabels(["执行","用例编号","标题","来源文件 / 工作表","数据行"])
+        t.setHorizontalHeaderLabels(["导出" if export else "执行","用例编号","标题","来源文件 / 工作表","数据行"])
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -42,7 +42,7 @@ class LibraryDialog(QDialog):
         checked=set(selected)
         self.keys=[]
         for i,entry in enumerate(self.entries):
-            labels=["",entry.case_id or "整表",entry.title or entry.path.stem,
+            labels=["",entry.case_id or "整表",("● 已编辑  " if entry.identity in edited else "")+(entry.title or entry.path.stem),
                     entry.path.name+(" / "+entry.sheet if entry.sheet else ""),str(len(entry.rows)-1)]
             self.keys.append((" ".join(labels)+" "+str(entry.path)).casefold())
             for col,text in enumerate(labels):
@@ -54,13 +54,15 @@ class LibraryDialog(QDialog):
                 t.setItem(i,col,item)
         layout.addWidget(t,1)
         note=QLabel("按列表顺序执行。载入后在活动故障中核对，点击“开始用例”才会下发。双击可单独载入。")
+        if export:
+            note.setText("已编辑的用例使用本次修改值。每条用例单独写入新 Excel 工作簿中的一张表，原文件保持不变。")
         note.setWordWrap(True)
         note.setProperty("muted",True)
         layout.addWidget(note)
         foot=QHBoxLayout()
         self.summary=QLabel()
         foot.addWidget(self.summary,1)
-        self.load=QPushButton("载入勾选")
+        self.load=QPushButton("导出勾选…" if export else "载入勾选")
         self.load.setProperty("primary",True)
         self.load.clicked.connect(self.accept_checked)
         cancel=QPushButton("关闭")

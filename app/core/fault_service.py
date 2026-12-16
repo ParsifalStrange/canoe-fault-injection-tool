@@ -386,8 +386,8 @@ class FaultService:
             k = i
             if (req.fault_type == FaultType.SIGNAL_OVERRIDE
                 and getattr(self._client,"uses_verified_signal_override",False) is True
-                and not self._is_demo_velocity(req)
-                and not self._is_demo_signal(req,"IgnitionStatus")):
+                and (getattr(self._client,"group_demo_inputs",False) is True or
+                     not (self._is_demo_velocity(req) or self._is_demo_signal(req,"IgnitionStatus")))):
                 if self._client.latch_for(req):
                     k = (req.bus,req.message_name)
                 elif hasattr(self._client,"write_verified_group"):
@@ -514,10 +514,10 @@ class FaultService:
             self._set_message("dry-run：" + "; ".join(command_lines))
             return
 
-        if self._is_demo_velocity(req):
+        if self._is_demo_velocity(req) and getattr(self._client,"group_demo_inputs",False) is not True:
             self._apply_demo_velocity(req, fid, resolved_value)
             return
-        if self._is_demo_signal(req, "IgnitionStatus"):
+        if self._is_demo_signal(req, "IgnitionStatus") and getattr(self._client,"group_demo_inputs",False) is not True:
             value = self._demo_ignition_value(resolved_value)
             previous = self._client.set_demo_ignition(value)
             if self._demo_ignition_fault is not None:

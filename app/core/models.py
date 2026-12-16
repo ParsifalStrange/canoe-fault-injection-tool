@@ -65,6 +65,7 @@ class FaultRequest:
     related_case_id: str | None = None  # 关联用例编号
     note: str = ""
     start_ms: int | None = None
+    parallel_group: str = ''
 
 
 @dataclass

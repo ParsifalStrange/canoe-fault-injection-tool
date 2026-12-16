@@ -37,8 +37,6 @@ def split_sheet(path,sheet,rows):
     id_i=next((i for i in ids if i!=title_i),ids[0] if ids else None)
     if title_i is not None and id_i!=title_i:
         header[title_i]="Title"
-    if "manual_order" in header:
-        id_i=None
     case_id=""
     groups={}
     for r in data[first+1:]:

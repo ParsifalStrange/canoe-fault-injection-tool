@@ -1,0 +1,7 @@
+﻿用例编号,标题,步骤号,开始时间(ms),持续时间(ms),总线,报文名,信号名,输入值
+SYNC-01,同报文点火与车速,1,0,6000,CAN1,EngineStatus,IgnitionStatus,1
+SYNC-01,同报文点火与车速,1,0,3000,CAN1,EngineStatus,Velocity,80
+SYNC-01,同报文点火与车速,2,3000,3000,CAN1,EngineStatus,Velocity,30
+SYNC-02,跨报文点火与车窗请求,1,0,5000,CAN1,EngineStatus,IgnitionStatus,1
+SYNC-02,跨报文点火与车窗请求,1,0,2000,CAN1,WindowRq,WindowRequest,2
+SYNC-02,跨报文点火与车窗请求,2,2000,3000,CAN1,WindowRq,WindowRequest,0

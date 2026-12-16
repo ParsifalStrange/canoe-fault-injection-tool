@@ -7,7 +7,7 @@ from app.ui.layout import ShortLabel
 from app.ui.panels.queue_table import QueueTable
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QSizePolicy,
-    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+    QPushButton, QComboBox, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from app.core.models import FAULT_TYPE_LABELS, TriggerMode, ValueKind
 
 _COLUMNS = ["步骤 / ID","总线","报文 · 信号","输入值","计划开始","持续时间","实际下发","状态","剩余","操作"]
@@ -32,6 +32,7 @@ class ActiveFaultTable(QWidget):
         self.origin = None
         self.busy = False
         self.manual_mode = False
+        self.compact_log=False
         self.case_label=""
         self.multiple=False
         layout = QVBoxLayout(self)
@@ -61,6 +62,38 @@ class ActiveFaultTable(QWidget):
         self.import_btn.setToolTip("从 CSV、XLSX 或 TXT 识别输入并匹配 DBC")
         self.end_btn.setToolTip("停止当前用例并恢复该用例接管的输入")
         layout.addLayout(toolbar)
+        self.editor=QWidget()
+        self.editor.setSizePolicy(QSizePolicy.Policy.Preferred,QSizePolicy.Policy.Fixed)
+        edits=QHBoxLayout(self.editor)
+        edits.setContentsMargins(0,0,0,0)
+        edits.setSpacing(5)
+        self.case_pick=QComboBox()
+        self.case_pick.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
+        self.case_pick.setMinimumWidth(72)
+        self.case_pick.setToolTip("切换当前编辑的用例，开始用例仍从所选批次第一条执行")
+        self.time_box=QSpinBox()
+        self.time_box.setRange(0,2147483647)
+        self.time_box.setPrefix("开始 ")
+        self.time_box.setSuffix(" ms")
+        self.time_box.setToolTip("相对用例起点的毫秒数。相同开始时间的信号一起下发")
+        self.time_box.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.time_box.setFixedWidth(146)
+        self.add_step=QPushButton("添加信号")
+        self.add_step.setToolTip("将右侧信号加入当前用例副本，沿用选中行开始时间可同时下发")
+        self.parallel_btn=QPushButton("同时加入")
+        self.parallel_btn.setToolTip("将配置的信号与选中行编成同步组，组内各信号可分别设置时长")
+        self.join_btn=QPushButton("与上项同步")
+        self.join_btn.setToolTip("将选中的队列项与上一项设为同一组，整个组同时开始")
+        self.split_btn=QPushButton("拆分同步组")
+        self.split_btn.setToolTip("将当前同步组恢复为逐行执行，输入值和时长保留")
+        self.edit_step=QPushButton("更新选中")
+        self.drop_step=QPushButton("移除")
+        self.export_batch=QPushButton("批量导出")
+        self.export_batch.setToolTip("勾选用例，按当前编辑结果导出到新 Excel 工作簿")
+        for control in (self.case_pick,self.time_box,self.add_step,self.parallel_btn,self.join_btn,self.split_btn,
+                        self.edit_step,self.drop_step,self.export_batch):
+            edits.addWidget(control,1 if control==self.case_pick else 0)
+        layout.addWidget(self.editor)
         self.update_btn.setToolTip("用右侧配置替换选中的手动队列项")
         self.remove_btn.setToolTip("从队列删除所选行（Delete）")
         self._table = QueueTable(0,len(_COLUMNS))
@@ -84,7 +117,7 @@ class ActiveFaultTable(QWidget):
         t.viewport().installEventFilter(self)
         self.reset_columns()
         t.cellClicked.connect(self._inspect)
-        layout.addWidget(t)
+        layout.addWidget(t,1)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._countdowns)
         self._timer.start(100)
@@ -148,6 +181,15 @@ class ActiveFaultTable(QWidget):
 
     def set_plan(self,steps,running=False,origin=None,active=None,*,manual=False):
         self.manual_mode=manual
+        self.editor.setVisible(bool(steps) and not self.compact_log)
+        self.editor.setEnabled(not running)
+        self.setMinimumHeight(129 if steps and not self.compact_log else 105)
+        for control in (self.time_box,self.add_step,self.edit_step,self.drop_step):
+            control.setVisible(not manual)
+        self.parallel_btn.setVisible(manual)
+        self.join_btn.setVisible(manual)
+        self.split_btn.setVisible(manual)
+        self.case_pick.setEnabled(not manual)
         self._table.configure(len(steps) if manual and not running else 0)
         self.update_btn.setVisible(manual)
         self.remove_btn.setVisible(manual)
@@ -170,6 +212,11 @@ class ActiveFaultTable(QWidget):
         self.paste_btn.setEnabled(not running)
         self._update_info()
         self.refresh(self._active if active is None else active)
+
+    def fit_log(self,compact):
+        self.compact_log=compact
+        self.editor.setVisible(bool(self.steps) and not compact)
+        self.setMinimumHeight(129 if self.steps and not compact else 105)
 
     def batch_label(self,label,multiple=False,can_next=False):
         self.case_label=label
@@ -196,6 +243,12 @@ class ActiveFaultTable(QWidget):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
+        if hasattr(self,"_table"):
+            compact=self.height()<155
+            if compact!=getattr(self,"_compact_header",False):
+                self._compact_header=compact
+                self._table.horizontalHeader().setFixedHeight(23 if compact else 33)
+                self._table.verticalHeader().setDefaultSectionSize(26 if compact else 31)
         self._update_info()
 
     def _row(self,row,values,tip):
@@ -230,12 +283,16 @@ class ActiveFaultTable(QWidget):
         for i,s in enumerate(self.steps):
             req = s.req
             target = f"{req.message_name}.{req.signal_name}" if req.signal_name else f"{req.message_name} / {FAULT_TYPE_LABELS[req.fault_type]}"
-            val = str(req.value or "")+(" (原始)" if req.value_kind==ValueKind.RAW else "")
+            val = str(req.value if req.value is not None else "")+(" (原始)" if req.value_kind==ValueKind.RAW else "")
             values = [f"{i+1:02d}  {s.label}",req.bus,target,val,seconds(s.start_ms),
                       seconds(s.duration_ms) if s.duration_ms is not None else "到结束",
                       "—" if s.actual_ms is None else seconds(s.actual_ms),s.status,"—","查看信号"]
             if self.manual_mode:
                 values[0]=f"≡   {i+1:02d}" if not self.busy else f"{i+1:02d}"
+                if req.parallel_group:
+                    first=next(j for j,v in enumerate(self.steps) if v.req.parallel_group==req.parallel_group)
+                    values[0]=f"≡  同步 {first+1:02d}"
+                    values[4]="同步 "+values[4]
                 if not s.duration_ms and i in replaced:
                     values[5]="至下次更新"
                 values[9]="拖动排序" if not self.busy else "查看信号"
@@ -258,7 +315,7 @@ class ActiveFaultTable(QWidget):
             t.setCellWidget(i,9,buttons)
         self._fit_columns()
         self._countdowns()
-        if self.manual_mode and not self.busy and 0<=selected<len(self.steps):
+        if not self.busy and 0<=selected<len(self.steps):
             t.setCurrentCell(selected,2)
         if focus is not None:
             t.scrollToItem(t.item(focus,2))
