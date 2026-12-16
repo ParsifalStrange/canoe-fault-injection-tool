@@ -8,7 +8,7 @@ from app.ui.panels.queue_table import QueueTable
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QSizePolicy,
     QStyledItemDelegate, QLineEdit, QPushButton, QComboBox, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
-from app.core.models import FAULT_TYPE_LABELS, TriggerMode, ValueKind
+from app.core.models import FAULT_TYPE_LABELS, TriggerMode, ValueKind, FaultType
 
 _COLUMNS = ["步骤 / ID","总线","报文 · 信号","输入值","计划开始","持续时间","实际下发","状态","剩余","操作"]
 _COLORS = {"执行中":"#007548","保持中":"#007548","已完成":"#206092","待执行":"#657383",
@@ -22,30 +22,40 @@ def seconds(ms):
 _DURATION_HELP="双击或按 F2 编辑持续时间。默认秒，支持 2.5、500ms、到结束。回车保存，Esc 取消。"
 
 
-class DurationDelegate(QStyledItemDelegate):
+_HELP={
+    3:"双击或按 F2 修改输入值，支持数字和 DBC 枚举。回车保存，Esc 取消。",
+    4:"双击或按 F2 设置相对开始时间。默认秒，可输入 0、1.5s、500ms。手动队列输入“自动”取消指定时间。",
+    5:_DURATION_HELP,
+}
+_DRAG_HELP="拖动整组调序，Alt+↑ / ↓ 上下移动。Shift 拖动单行至目标组，遇到同一信号则交换两处输入。"
+
+
+class PlanCellDelegate(QStyledItemDelegate):
     """Commit to the case copy only after Qt has detached its cell editor."""
-    changed=pyqtSignal(int,str)
+    changed=pyqtSignal(int,int,str)
 
     def createEditor(self,parent,option,index):
         editor=QLineEdit(parent)
-        editor.setObjectName("durationCell")
-        editor.setToolTip(_DURATION_HELP)
-        editor.setPlaceholderText("秒 / ms")
+        col=index.column()
+        editor.setObjectName({3:"valueCell",4:"startCell",5:"durationCell"}[col])
+        editor.setToolTip(_HELP[col])
+        editor.setPlaceholderText("输入值" if col==3 else "秒 / ms")
         editor.setStyleSheet("QLineEdit{background:white;color:#15375b;border:2px solid #2463b9;padding:0 3px;min-height:15px}")
         return editor
 
     def setEditorData(self,editor,index):
-        editor.setText(index.data())
+        editor.original=index.data(Qt.ItemDataRole.UserRole)
+        editor.setText(editor.original)
         editor.selectAll()
 
     def setModelData(self,editor,model,index):
-        if editor.isModified() and editor.text().strip()!=index.data():
-            editor.duration_change=(index.row(),editor.text())
+        if editor.text().strip()!=editor.original:
+            editor.cell_change=(index.row(),index.column(),editor.text())
 
     def _finished(self,editor,hint):
-        change=getattr(editor,"duration_change",None)
+        change=getattr(editor,"cell_change",None)
         if change is not None:
-            editor.duration_change=None
+            editor.cell_change=None
             self.changed.emit(*change)
 
 
@@ -129,12 +139,14 @@ class ActiveFaultTable(QWidget):
         self._table = QueueTable(0,len(_COLUMNS))
         t = self._table
         t.setHorizontalHeaderLabels(_COLUMNS)
-        self.duration_delegate=DurationDelegate(t)
-        t.setItemDelegateForColumn(5,self.duration_delegate)
+        self.cell_delegate=PlanCellDelegate(t)
+        t.setItemDelegate(self.cell_delegate)
         # Install after QTableView's own closeEditor slot to avoid resetting the model mid-edit.
-        self.duration_delegate.closeEditor.connect(self.duration_delegate._finished)
+        self.cell_delegate.closeEditor.connect(self.cell_delegate._finished)
         t.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked|QAbstractItemView.EditTrigger.EditKeyPressed)
-        t.horizontalHeaderItem(5).setToolTip(_DURATION_HELP)
+        for col,tip in _HELP.items():
+            t.horizontalHeaderItem(col).setToolTip(tip)
+        t.horizontalHeaderItem(0).setToolTip(_DRAG_HELP)
         t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         t.verticalHeader().hide()
@@ -198,7 +210,7 @@ class ActiveFaultTable(QWidget):
                     hidden.add(0)
                 if self._manual:
                     hidden.discard(9)
-                    if w<775:
+                    if w<775 and not self.steps:
                         hidden.add(4)
             for i in range(t.columnCount()):
                 if t.isColumnHidden(i)!=(i in hidden):
@@ -225,7 +237,7 @@ class ActiveFaultTable(QWidget):
         self.join_btn.setVisible(manual)
         self.split_btn.setVisible(manual)
         self.case_pick.setEnabled(not manual)
-        self._table.configure(len(steps) if manual and not running else 0)
+        self._table.configure(steps if not running else [],manual)
         self.update_btn.setVisible(manual)
         self.remove_btn.setVisible(manual)
         self.update_btn.setEnabled(not running)
@@ -235,9 +247,9 @@ class ActiveFaultTable(QWidget):
         self.next_btn.setVisible(not manual and self.multiple)
         self.run_btn.setText("执行队列" if manual else "开始用例")
         self.clear_btn.setText("清空队列" if manual else "清空计划")
-        self._table.horizontalHeaderItem(4).setText("预计开始" if manual else "计划开始")
-        self._table.horizontalHeaderItem(4).setToolTip("按各行定时时长累加，实际还包括读回和恢复耗时" if manual else "自用例开始计时")
-        self._table.horizontalHeaderItem(5).setText("持续时间 ✎" if steps and not running else "持续时间")
+        for col in _HELP:
+            self._table.horizontalHeaderItem(col).setText(_COLUMNS[col]+(" ✎" if steps and not running else ""))
+        self._table.horizontalHeaderItem(4).setToolTip(_HELP[4]+(" 按队列顺序执行，等上一组定时完成后再执行下一组。" if manual else ""))
         self.steps = list(steps)
         self.busy = running
         self.origin = origin
@@ -270,11 +282,13 @@ class ActiveFaultTable(QWidget):
             elif self.manual_mode and self.width()>725:
                 text+=" · 拖动行调整顺序"
             elif self.width()>750:
-                text+=" · 点击行定位信号"
+                text+=" · 双击修改，拖动调序"
         else:
             text="手动注入或导入用例" if self.width()>750 else ""
         if self.case_label and not self.manual_mode:
             text=self.case_label+"  ·  "+text.split(" · ")[0]
+            if not self.busy and self.width()>965:
+                text+="  ·  双击编辑，拖动调序"
         self.info.setText(text)
 
     def resizeEvent(self,event):
@@ -291,9 +305,13 @@ class ActiveFaultTable(QWidget):
         for i,v in enumerate(values):
             item = QTableWidgetItem(str(v))
             item.setToolTip(tip+"\n"+"   ·   ".join(str(value) for value in values[3:9]))
-            if i==5 and row<len(self.steps) and not self.busy:
+            if (i in _HELP and row<len(self.steps) and not self.busy and
+                    not (i==3 and self.steps[row].req.fault_type==FaultType.MESSAGE_DROP)):
                 item.setForeground(QColor("#155bc0"))
-                item.setToolTip(_DURATION_HELP+"\n"+item.toolTip())
+                item.setToolTip(_HELP[i]+"\n"+item.toolTip())
+                s=self.steps[row]
+                raw=s.req.value if i==3 else seconds(s.start_ms) if i==4 else v
+                item.setData(Qt.ItemDataRole.UserRole,str(raw if raw is not None else ""))
             else:
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             if i==7:
@@ -328,6 +346,9 @@ class ActiveFaultTable(QWidget):
             values = [f"{i+1:02d}  {s.label}",req.bus,target,val,seconds(s.start_ms),
                       seconds(s.duration_ms) if s.duration_ms is not None else "到结束",
                       "—" if s.actual_ms is None else seconds(s.actual_ms),s.status,"—","查看信号"]
+            if not self.busy:
+                values[0]=f"≡  {i+1:02d}  {s.label}"
+                values[9]="拖动调序"
             if self.manual_mode:
                 values[0]=f"≡   {i+1:02d}" if not self.busy else f"{i+1:02d}"
                 if req.parallel_group:
@@ -337,7 +358,7 @@ class ActiveFaultTable(QWidget):
                 if not s.duration_ms and i in replaced:
                     values[5]="至下次更新"
                 values[9]="拖动排序" if not self.busy else "查看信号"
-            self._row(i,values,f"{s.source}   {s.label} → {req.bus}.{target}\n{s.detail or s.fid}".strip())
+            self._row(i,values,(_DRAG_HELP+"\n" if not self.busy else "")+f"{s.source}   {s.label} → {req.bus}.{target}\n{s.detail or s.fid}".strip())
             if s.status in ("执行中","保持中","写入中","失败"):
                 focus = i
         for i,f in enumerate(self._manual,len(self.steps)):

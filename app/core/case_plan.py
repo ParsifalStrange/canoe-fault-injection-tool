@@ -201,25 +201,30 @@ class Resolver:
 
     def value(self, target, text, kind):
         sig = self.dbc.get_signal(*target[1:])
-        s = clean(text)
-        if not s:
-            raise ValueError(f"{target[2]} 缺少输入值")
-        if sig.choices:
-            for raw, name in sig.choices.items():
-                if key(name) == key(s):
-                    return str(raw if kind == ValueKind.RAW else sig.raw_to_scaled(raw, decode_choices=False))
-        s = {"零":"0","关":"0","关闭":"0","off":"0","false":"0","开":"1","开启":"1","true":"1"}.get(s.casefold(), s)
-        if sig.unit and s.casefold().endswith(sig.unit.casefold()):
-            s = s[:-len(sig.unit)].strip()
-        elif key(target[2]) in _ALIASES[0] and not sig.unit:
-            s = re.sub(r"\s*(?:km/h|kph|公里/小时|码)$", "", s, flags=re.I)
-        try:
-            n = Decimal(int(s, 16)) if s.lower().startswith("0x") else Decimal(s)
-            if not n.is_finite() or not math.isfinite(float(n)) or (kind == ValueKind.RAW and int(n) != n):
-                raise ValueError
-        except (ValueError, OverflowError, InvalidOperation):
-            raise ValueError(f"{target[2]} 的输入值或单位无效：{text}") from None
-        return str(n)
+        return parse_signal_value(sig,target[2],text,kind)
+
+
+def parse_signal_value(sig,signal_name,text,kind):
+    """Use the same value rules for imports and direct edits of a known DBC signal."""
+    s = clean(text)
+    if not s:
+        raise ValueError(f"{signal_name} 缺少输入值")
+    if sig.choices:
+        for raw, name in sig.choices.items():
+            if key(name) == key(s):
+                return str(raw if kind == ValueKind.RAW else sig.raw_to_scaled(raw, decode_choices=False))
+    s = {"零":"0","关":"0","关闭":"0","off":"0","false":"0","开":"1","开启":"1","true":"1"}.get(s.casefold(), s)
+    if sig.unit and s.casefold().endswith(sig.unit.casefold()):
+        s = s[:-len(sig.unit)].strip()
+    elif key(signal_name) in _ALIASES[0] and not sig.unit:
+        s = re.sub(r"\s*(?:km/h|kph|公里/小时|码)$", "", s, flags=re.I)
+    try:
+        n = Decimal(int(s, 16)) if s.lower().startswith("0x") else Decimal(s)
+        if not n.is_finite() or not math.isfinite(float(n)) or (kind == ValueKind.RAW and int(n) != n):
+            raise ValueError
+    except (ValueError, OverflowError, InvalidOperation):
+        raise ValueError(f"{signal_name} 的输入值或单位无效：{text}") from None
+    return str(n)
 
 
 # Parse every character of a constrained description. Do not skip unmatched instructions.

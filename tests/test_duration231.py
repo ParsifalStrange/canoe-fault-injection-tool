@@ -109,17 +109,17 @@ def test_queue_group_duration(win):
     assert win._queued[1].trigger_mode==TriggerMode.MANUAL
 
 
-def test_only_duration_is_editable_and_run_uses_new_timing(win):
+def test_editable_plan_cells_and_run_uses_new_timing(win):
     win._import_path(str(CASES/"01_车速分段.csv"))
     connect(win)
     t=win.active_table
     table=t._table
     editable=Qt.ItemFlag.ItemIsEditable
-    assert [i for i in range(table.columnCount()) if table.item(0,i).flags() & editable]==[5]
+    assert [i for i in range(table.columnCount()) if table.item(0,i).flags() & editable]==[3,4,5]
     for i in range(3):
         edit(win,i,"250ms")
     t.run_btn.click()
-    assert t.busy and not (table.item(0,5).flags() & editable)
+    assert t.busy and all(not (table.item(0,i).flags() & editable) for i in (3,4,5))
     gui_until(lambda:not t.busy)
     assert all(s.status=="已完成" for s in t.steps)
     assert 225<=t.steps[1].actual_ms<450 and 475<=t.steps[2].actual_ms<700

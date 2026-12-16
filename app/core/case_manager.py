@@ -114,6 +114,8 @@ class CaseManager:
                     raise ValueError("顺序必须为不重复的正整数")
                 if str(row.get("dry_run")).strip().lower() not in {"false","0","否","no"}:
                     raise ValueError("预演行或未明确执行模式")
+                if row.get("start_ms") not in (None,""):
+                    row["start_ms"]=int(str(row["start_ms"]).strip())
                 numbered[number]=self._from_row(row)
             except (TypeError,ValueError) as exc:
                 raise ValueError(f"队列第 {i} 行无效：{exc}") from exc

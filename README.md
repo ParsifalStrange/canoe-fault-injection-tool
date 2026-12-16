@@ -1,14 +1,14 @@
-# CANoe 故障注入工具 v2.3.1
+# CANoe 故障注入工具 v2.4
 
-**表格内编辑持续时间** · Windows x64 · Python 3.12 · CANoe 仿真工程
+**输入值、时间与顺序编辑** · Windows x64 · Python 3.12 · CANoe 仿真工程
 
-在活动故障表中双击持续时间，或选中单元格按 F2，支持秒与毫秒。调整单段时长后联动后续连续步骤，执行前可核对时间。
+活动故障表支持直接编辑输入值、计划开始和持续时间，支持按时长重算。支持拖动调整顺序、Shift 拖动调整同步组及 Ctrl+Z 撤销最近一次表格编辑。
 
-[下载本版 Windows 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.3.1/CANoe-Fault-Injection-Tool-v2.3.1-Windows-x64.zip) · [本版操作说明](使用说明_2.3.1.txt) · [全部版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases)
+[下载本版 Windows 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.4/CANoe-Fault-Injection-Tool-v2.4-Windows-x64.zip) · [本版操作说明](使用说明_2.4.txt) · [全部版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases)
 
 ## 快速体验
 
-解压完整的 Windows 包，双击 `Start-CANoe-Tool.cmd`。把第一段持续时间改为 2500ms，检查表内显示 2.5 秒，原文件保持不变。
+解压完整的 Windows 包，双击 `Start-CANoe-Tool.cmd`。将第二段开始时间改为 12.5 秒，检查前段结束和末段开始是否相应更新。
 
 源码归档不带运行环境。开发时可在 Windows 上用 Python 3.12 创建虚拟环境，安装 `requirements.txt` 后从仓库根目录启动 `python -m app.main`。
 
@@ -16,4 +16,4 @@
 
 ## 版本存档
 
-本标签对应 2026-12-14 的本地版本。通过版本标签可对比源码、示例与测试。Windows 包 SHA-256 为 `98a4281c8b3b01256d8d1a6a4c601a007646703a9f68290d5e572d77bfcec944`。
+本标签对应 2026-12-14 的本地版本。通过版本标签可对比源码、示例与测试。Windows 包 SHA-256 为 `fe7d91398d8fe24ae8700060bb09f4997f5328992a614b4bacbd24536afb5ca3`。

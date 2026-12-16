@@ -18,11 +18,18 @@ def manual_steps(requests, dbc):
     seen=set()
     current=None
     targets=set()
+    anchors={}
+    for r in requests:
+        if r.start_ms is not None:
+            if not 0<=r.start_ms<=2147483647:
+                raise ValueError("开始时间必须为 0 至 2147483647 毫秒")
+            if r.parallel_group:
+                anchors[r.parallel_group]=max(anchors.get(r.parallel_group,0),r.start_ms)
     for i,original in enumerate(requests,1):
         try:
             if original.dry_run:
                 raise ValueError("仅预演状态下无法加入执行队列，请取消预演或使用单条预演")
-            req=replace(original, fault_id="", start_ms=None)
+            req=replace(original, fault_id="")
             ensure_required(req)
             duration=req.duration_ms if req.trigger_mode==TriggerMode.TIMED else None
             if duration is not None and not 1<=duration<=2147483647:
@@ -49,7 +56,9 @@ def manual_steps(requests, dbc):
                 if group:
                     seen.add(group)
                 current=group
-                start=elapsed
+                start=max(elapsed,anchors.get(group,req.start_ms or 0))
+                if start>2147483647:
+                    raise ValueError("累计开始时间超过 2147483647 毫秒")
                 targets.clear()
             if group and req.fault_type!=FaultType.SIGNAL_OVERRIDE:
                 raise ValueError("同步组只支持 CAN 信号")
@@ -62,6 +71,44 @@ def manual_steps(requests, dbc):
         except ValueError as exc:
             raise ValueError(f"第 {i} 项：{exc}") from exc
     return steps
+
+
+def queue_start(requests,index,ms,dbc):
+    """A manual start is an earliest time. Groups always wait for preceding timers."""
+    rows=list(requests)
+    a,b=group_range(rows,index)
+    if ms is not None and a:
+        previous=manual_steps(rows[:a],dbc)
+        earliest=max(s.end_ms if s.end_ms is not None else s.start_ms for s in previous)
+        if ms<earliest:
+            raise ValueError(f"前一项预计在 {earliest} ms 完成。请先缩短时长、改变顺序或选择与上项同步")
+    for i in range(a,b):
+        rows[i]=replace(rows[i],start_ms=ms)
+    return rows
+
+
+def reorder_requests(requests,old,new):
+    """Move whole manual groups, leaving explicit start constraints in their time slots."""
+    blocks=[]
+    i=0
+    while i<len(requests):
+        a,b=group_range(requests,i)
+        if a<=old<b:
+            src,offset=len(blocks),old-a
+        if a<=new<b:
+            dst=len(blocks)
+        blocks.append(requests[a:b])
+        i=b
+    if src==dst:
+        return list(requests),old
+    anchors=[max((r.start_ms for r in block if r.start_ms is not None),default=None) for block in blocks]
+    blocks.insert(dst,blocks.pop(src))
+    rows=[]
+    for j,(block,anchor) in enumerate(zip(blocks,anchors)):
+        if j==dst:
+            focus=len(rows)+offset
+        rows.extend(replace(r,start_ms=anchor) for r in block)
+    return rows,focus
 
 
 def group_range(rows, index):
@@ -90,7 +137,9 @@ class ManualTimeline(Timeline):
             return 0
         if self.timers:
             return min(.25,max(0,min(self.timers.values())-time.monotonic()))
-        return 0 if self.index<len(self.steps) else .25
+        if self.index<len(self.steps):
+            return min(.25,max(0,self.origin+self.steps[self.index].start_ms/1000-time.monotonic()))
+        return .25
 
     def advance(self,service):
         if self.origin is None:
@@ -104,7 +153,8 @@ class ManualTimeline(Timeline):
             due=[self.live[k] for k,t in self.timers.items() if t<=now]
             for step in due:
                 del self.timers[step.target]
-            if self.timers:
+            waiting=(self.index<len(self.steps) and now<self.origin+self.steps[self.index].start_ms/1000)
+            if self.timers or waiting:
                 if due:
                     self.release(service,due)
                     service._emit()

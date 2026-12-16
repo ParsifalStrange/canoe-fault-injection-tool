@@ -5,9 +5,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
-from app.core.case_edits import change_steps, copy_steps, export_batch, retime, duration_input, timed_request
+from app.core.case_edits import (change_steps, copy_steps, export_batch, retime, duration_input, timed_request,
+                                 value_request, start_input, reschedule, move_group, align_signal, calculate_starts)
+from app.ui.panels.active_fault_table import seconds
 from app.core.case_library import Entry
-from app.core.manual_queue import group_range, manual_steps
+from app.core.manual_queue import group_range, manual_steps, queue_start, reorder_requests
 from app.ui.dialogs.case_library import LibraryDialog
 
 
@@ -16,7 +18,10 @@ class CaseEditor:
         self._copies={}
         self._queue_source=None
         t=self.active_table
-        t.duration_delegate.changed.connect(self._edit_duration)
+        self._undo_edit=None
+        t.cell_delegate.changed.connect(self._edit_cell)
+        t._table.calculate_requested.connect(self._calculate_starts)
+        t._table.align_requested.connect(lambda a,b:self._move_table(a,b,True))
         t.add_step.clicked.connect(lambda:self._edit_plan("add"))
         t.edit_step.clicked.connect(lambda:self._edit_plan("update"))
         t.drop_step.clicked.connect(lambda:self._edit_plan("remove"))
@@ -48,6 +53,8 @@ class CaseEditor:
             manual=self._batch[self._batch_pos][2]
         else:
             combo.addItem("当前用例副本")
+        if not t.busy:
+            t._table.configure(t.steps,manual)
         t.time_box.setVisible(not manual)
         t.join_btn.setVisible(False)
         t.split_btn.setVisible(False)
@@ -89,7 +96,7 @@ class CaseEditor:
                     requests.pop(current)
                     focus=min(current,len(requests)-1)
                 else:
-                    requests[current]=replace(req,parallel_group=requests[current].parallel_group)
+                    requests[current]=replace(req,parallel_group=requests[current].parallel_group,start_ms=requests[current].start_ms)
                     focus=current
                 rows=manual_steps(requests,self._dbc_model)
             else:
@@ -100,36 +107,148 @@ class CaseEditor:
             return
         self._save_copy(rows,focus,manual)
 
-    def _edit_duration(self,index,text):
-        t=self.active_table
-        if not self._can_edit() or not 0<=index<len(t.steps):
+    def _edit_source(self):
+        if self._queued:
+            return manual_steps(self._queued,self._dbc_model),True
+        if self._batch:
+            _,rows,manual=self._batch[self._batch_pos]
+            return rows,manual
+        return self.active_table.steps,False
+
+    def _commit_table(self,old,rows,manual,index,focus):
+        # An undo record is valid only for this exact displayed copy.
+        entry=self._queue_source if self._queued else self._batch[self._batch_pos][0] if self._batch else None
+        previously_edited=entry is not None and entry.identity in self._drafts
+        if self._queued:
+            self._show_queued([s.req for s in rows],focus)
+        else:
+            self._save_copy(rows,focus,manual)
+        self._undo_edit=(self.active_table.steps,copy_steps(old),manual,index,entry,previously_edited)
+
+    def _calculate_starts(self):
+        if not self._can_edit() or not self.active_table.steps:
             return
-        item=t.steps[index]
+        old,manual=self._edit_source()
+        index=self.active_table._table.currentRow()
+        if not 0<=index<len(old):
+            index=0
         try:
-            ms=duration_input(text)
-            if ms==item.duration_ms:
-                return
-            if self._queued:
-                reqs=list(self._queued)
-                reqs[index]=timed_request(reqs[index],ms)
-                self._show_queued(reqs,index)
+            if manual:
+                rows=manual_steps([replace(s.req,start_ms=None) for s in old],self._dbc_model)
             else:
-                old=self._batch[self._batch_pos][1] if self._batch else t.steps
-                manual=bool(self._batch and self._batch[self._batch_pos][2])
+                rows=calculate_starts(old)
+            self._commit_table(old,rows,manual,index,index)
+            self._on_log("已从 0 秒按各组时长重新排程，同步组按最长定时计算。Ctrl+Z 撤销")
+        except ValueError as exc:
+            QMessageBox.warning(self,"无法自动计算",str(exc))
+
+    def _undo_table(self):
+        if not self._can_edit():
+            return
+        if not self._undo_edit or self._undo_edit[0] is not self.active_table.steps:
+            self._on_log("当前计划没有可以撤销的表格编辑")
+            return
+        _,rows,manual,index,entry,was_edited=self._undo_edit
+        self._undo_edit=None
+        if self._queued:
+            self._show_queued([s.req for s in rows],index)
+        else:
+            self._save_copy(rows,index,manual)
+        if entry and not was_edited:
+            self._drafts.pop(entry.identity,None)
+            self._sync_editor()
+        self._on_log("已撤销上次表格修改")
+
+    def _edit_cell(self,index,column,text):
+        if not self._can_edit() or not 0<=index<len(self.active_table.steps):
+            return
+        field={3:"输入值",4:"计划开始",5:"持续时间"}[column]
+        try:
+            old,manual=self._edit_source()
+            item=old[index]
+            req=item.req
+            focus=index
+            requests=[r.req for r in old] if manual else None
+            if column==3:
+                changed=value_request(req,text,self._dbc_model)
+                if changed.value==req.value:
+                    return
                 if manual:
-                    reqs=[s.req for s in old]
-                    reqs[index]=timed_request(reqs[index],ms)
-                    rows,focus=manual_steps(reqs,self._dbc_model),index
+                    requests[index]=changed
+                else:
+                    rows=copy_steps(old)
+                    rows[index].req=changed
+                note=f"{req.value} → {changed.value}"
+            elif column==4:
+                auto=manual and text.strip().casefold() in ("自动","auto")
+                ms=None if auto else start_input(text)
+                if not manual and ms==item.start_ms:
+                    return
+                if manual:
+                    requests=queue_start(requests,index,ms,self._dbc_model)
+                else:
+                    rows,focus=reschedule(old,index,ms)
+                note="自动计算" if auto else f"{item.start_ms} ms → {ms} ms"
+            else:
+                ms=duration_input(text)
+                if ms==item.duration_ms:
+                    return
+                if manual:
+                    requests[index]=timed_request(req,ms)
                 else:
                     rows,focus=retime(old,index,ms)
-                self._save_copy(rows,focus,manual)
-            def label(value):
-                return f"{value} ms" if value else "到结束"
-            target=f"{item.req.bus} {item.req.message_name}.{item.req.signal_name or item.req.fault_type.value}"
-            self._on_log(f"{target} 开始 {item.start_ms} ms，持续时间已从 {label(item.duration_ms)} 改为 {label(ms)}，已重新计算后续时间")
+                note=f"{seconds(item.duration_ms) if item.duration_ms else '到结束'} → {seconds(ms) if ms else '到结束'}"
+            if manual:
+                rows=manual_steps(requests,self._dbc_model)
+            self._commit_table(old,rows,manual,index,focus)
+            self.active_table._table.setCurrentCell(focus,column)
+            target=f"{req.bus} {req.message_name}.{req.signal_name or req.fault_type.value}"
+            self._on_log(f"{target} {field} {note}，计划开始 {seconds(rows[focus].start_ms)}")
         except ValueError as exc:
-            self._on_log(f"时长未修改：{exc}")
-            QMessageBox.warning(self,"请核对持续时间",str(exc))
+            self._on_log(f"{field}未修改：{exc}")
+            QMessageBox.warning(self,"请核对"+field,str(exc))
+
+    def _move_table(self,old_index,new_index,single=False):
+        size=len(self.active_table.steps)
+        if not self._can_edit() or old_index==new_index or not (0<=old_index<size and 0<=new_index<size):
+            return
+        try:
+            old,manual=self._edit_source()
+            if manual:
+                requests=[s.req for s in old]
+                if single:
+                    a,b=group_range(requests,new_index)
+                    if a<=old_index<b:
+                        return
+                    same=next((i for i in range(a,b) if old[i].target==old[old_index].target),None)
+                    if same is not None:
+                        before,after=requests[old_index],requests[same]
+                        def into(slot,other):
+                            return replace(other,trigger_mode=slot.trigger_mode,duration_ms=slot.duration_ms,
+                                           parallel_group=slot.parallel_group,start_ms=slot.start_ms)
+                        requests[old_index]=into(before,after)
+                        requests[same]=into(after,before)
+                        focus=same
+                    else:
+                        moved=requests.pop(old_index)
+                        dest=new_index-int(old_index<new_index)
+                        focus=self._insert_parallel(requests,dest,moved)
+                else:
+                    requests,focus=reorder_requests(requests,old_index,new_index)
+                rows=manual_steps(requests,self._dbc_model)
+            else:
+                if old[old_index].start_ms==old[new_index].start_ms:
+                    self._on_log("所选信号已有相同开始时间。双击计划开始可单独设置时间")
+                    return
+                reorder=align_signal if single else move_group
+                rows,focus=reorder(old,old_index,new_index)
+            self._commit_table(old,rows,manual,old_index,focus)
+            item=old[old_index]
+            self._on_log(f"{item.req.message_name}.{item.req.signal_name or item.req.fault_type.value} "
+                         f"从 {seconds(item.start_ms)} 移至 {seconds(rows[focus].start_ms)}，已重新计算。Ctrl+Z 撤销")
+        except ValueError as exc:
+            self._on_log(f"顺序未修改：{exc}")
+            QMessageBox.warning(self,"请核对时序",str(exc))
 
     def _save_copy(self,rows,focus,manual):
         t=self.active_table
@@ -150,7 +269,7 @@ class CaseEditor:
         _,end=group_range(requests,index)
         group=requests[index].parallel_group or uuid4().hex[:10]
         requests[index]=replace(requests[index],parallel_group=group)
-        requests.insert(end,replace(req,parallel_group=group))
+        requests.insert(end,replace(req,parallel_group=group,start_ms=requests[index].start_ms))
         return end
 
     def _regroup(self,join):
@@ -171,7 +290,7 @@ class CaseEditor:
             start,_=group_range(rows,start-1)
         key=uuid4().hex[:10] if join else ""
         for i in range(start,end):
-            rows[i]=replace(rows[i],parallel_group=key)
+            rows[i]=replace(rows[i],parallel_group=key,start_ms=rows[start].start_ms if i==start or join else None)
         try:
             self._show_queued(rows,index)
             self._on_log(f"第 {start+1} 至 {end} 项已"+("设为同时开始" if join else "恢复顺序执行"))

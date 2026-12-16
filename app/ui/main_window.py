@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
 from app import __version__
 from app.core.canoe_client import CanoeError, create_client
 from app.core.case_manager import CaseManager
-from app.core.manual_queue import manual_steps,group_range
+from app.core.manual_queue import manual_steps
 from app.ui.case_editor import CaseEditor
 from app.core.case_library import CaseLibrary
 from app.core.write_log import WriteReader,load_log_tail
@@ -56,7 +56,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self.setWindowTitle(f"CANoe 故障注入工具 v{__version__}")
         self.setWindowIcon(QIcon(ICON))
         self.setStyleSheet(THEME)
-        self._layout_settings=QSettings("FaultBench","Layout23")
+        self._layout_settings=QSettings("FaultBench","Layout24")
         self.setMinimumSize(580,400)
         screen=self.screen().availableGeometry()
         self.resize(min(1220,screen.width()-40),min(800,screen.height()-66))
@@ -232,7 +232,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self.active_table.update_btn.clicked.connect(self._update_queued)
         self.active_table.remove_btn.clicked.connect(self._remove_queued)
         self.active_table._table.move_requested.connect(self._move_queued)
-        self.active_table._table.delete_requested.connect(self._remove_queued)
+        self.active_table._table.delete_requested.connect(lambda:self._remove_queued() if self._queued else self._edit_plan("remove"))
         self.fault_config.stop_requested.connect(self._on_stop_selected)
         self.fault_config.recover_all_requested.connect(self._on_recover_all)
         self.fault_config.save_case_requested.connect(self._on_save_case)
@@ -250,6 +250,8 @@ class MainWindow(QMainWindow,CaseEditor):
 
     def _build_menu(self) -> None:
         case_menu = self.menuBar().addMenu("用例")
+        case_menu.addAction("按时长重算全部开始时间",self._calculate_starts)
+        case_menu.addAction("撤销上次表格编辑",self._undo_table).setShortcut("Ctrl+Z")
         case_menu.addAction("批量导出到新表…",self._batch_export).setShortcut("Ctrl+Shift+E")
         case_menu.addAction("另建手动队列",lambda:self._enqueue(self.fault_config.build_request()))
         case_menu.addAction("导出 CSV…", self._on_export_cases_csv)
@@ -814,7 +816,7 @@ class MainWindow(QMainWindow,CaseEditor):
         index=self._selected_queued()
         if index>=0:
             reqs=list(self._queued)
-            reqs[index]=replace(self.fault_config.build_request(),parallel_group=reqs[index].parallel_group)
+            reqs[index]=replace(self.fault_config.build_request(),parallel_group=reqs[index].parallel_group,start_ms=reqs[index].start_ms)
             try:
                 self._show_queued(reqs,index)
                 self._on_log(f"已更新手动队列第 {index+1} 项")
@@ -835,19 +837,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self._on_log(f"已移除手动队列第 {i+1} 项")
 
     def _move_queued(self,old,new):
-        if not self._can_edit() or old==new or not (0<=old<len(self._queued) and 0<=new<len(self._queued)):
-            return
-        reqs=list(self._queued)
-        a,b=group_range(reqs,old)
-        if a<=new<b:
-            return
-        left,right=group_range(reqs,new)
-        block=reqs[a:b]
-        del reqs[a:b]
-        index=left if new<old else right-len(block)
-        reqs[index:index]=block
-        self._show_queued(reqs,index+old-a)
-        self._on_log(f"手动队列第 {old+1} 项移至第 {new+1} 项，已重新计算时间")
+        self._move_table(old,new)
 
     def _inspect_step(self,s):
         self.active_table.time_box.setValue(s.start_ms)

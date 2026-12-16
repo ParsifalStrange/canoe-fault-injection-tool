@@ -1,11 +1,13 @@
 """Session copies and new workbooks. Source files and parsed rows stay read-only."""
 from dataclasses import replace
 from io import BytesIO
+from itertools import groupby
 from pathlib import Path
 import re
 
-from .case_plan import Step, normalize_steps, millis
-from .models import TriggerMode
+from .case_plan import Step, normalize_steps, millis, parse_signal_value
+from .models import TriggerMode, FaultType
+from .validators import ensure_required
 from .manual_queue import manual_steps
 from .case_manager import CaseManager, _FIELDS
 
@@ -26,14 +28,34 @@ def timed_request(req,ms):
                    trigger_mode=TriggerMode.TIMED if ms else TriggerMode.MANUAL)
 
 
-def retime(steps,index,ms):
-    """Resize one interval. Keep adjacent updates on the same signal contiguous."""
-    if ms is not None and not 1<=ms<=2147483647:
-        raise ValueError("时长必须为 1 至 2147483647 毫秒，或填写到结束")
-    rows=copy_steps(steps)
+def start_input(text):
+    ms=millis(text)
+    if ms is None:
+        raise ValueError("计划开始必须是非负时间，例如 0、2.5s 或 500ms")
+    return ms
+
+
+def value_request(req,text,dbc):
+    value=text.strip()
+    if req.fault_type==FaultType.SIGNAL_OVERRIDE:
+        sig=dbc.get_signal(req.message_name,req.signal_name) if dbc else None
+        if sig is None:
+            raise ValueError("当前 DBC 未找到所选信号")
+        value=parse_signal_value(sig,req.signal_name,value,req.value_kind)
+    elif req.fault_type==FaultType.MESSAGE_DROP:
+        raise ValueError("暂停发送没有输入值")
+    result=replace(req,value=value,fault_id="")
+    ensure_required(result)
+    return result
+
+
+def _set_length(row,ms):
+    row.duration_ms=ms
+    row.req=timed_request(row.req,ms)
+
+
+def _shift_following(steps,rows,index):
     edited=rows[index]
-    edited.duration_ms=ms
-    edited.req=timed_request(edited.req,ms)
     prior=steps[index]
     shifted=edited
     for old,row in zip(steps[index+1:],rows[index+1:]):
@@ -49,6 +71,108 @@ def retime(steps,index,ms):
         prior,shifted=old,row
     rows.sort(key=lambda s:s.start_ms)
     return rows,rows.index(edited)
+
+
+def reschedule(steps,index,start,request=None):
+    """Change a boundary on one signal. Only linked or overlapping intervals move."""
+    if not 0<=start<=2147483647:
+        raise ValueError("计划开始超出可用范围")
+    rows=copy_steps(steps)
+    item=rows[index]
+    for prev in reversed(rows[:index]):
+        if prev.target!=item.target:
+            continue
+        if start<=prev.start_ms:
+            raise ValueError("开始时间须晚于同一信号的上一段。要换序，请上下拖动行")
+        if prev.end_ms is None or prev.end_ms==item.start_ms or prev.end_ms>start:
+            _set_length(prev,start-prev.start_ms)
+        break
+    item.start_ms=start
+    if request is not None:
+        item.req=request
+        item.duration_ms=request.duration_ms if request.trigger_mode==TriggerMode.TIMED else None
+    return _shift_following(steps,rows,index)
+
+
+def calculate_starts(steps):
+    """Explicitly compact all gaps, keeping simultaneous steps together."""
+    rows=copy_steps(steps)
+    groups=[list(g) for _,g in groupby(rows,key=lambda r:r.start_ms)]
+    cursor=0
+    for i,group in enumerate(groups):
+        if cursor>2147483647:
+            raise ValueError("自动计算的开始时间超过 2147483647 毫秒")
+        span=max((s.duration_ms or 0 for s in group),default=0)
+        if not span and i+1<len(groups):
+            # Indefinite holds have no natural length. Keep the original interval.
+            span=groups[i+1][0].start_ms-group[0].start_ms
+        for s in group:
+            s.start_ms=cursor
+        cursor+=span
+    return rows
+
+
+def move_group(steps,old,new):
+    """Reorder whole simultaneous sets. The gap to the next set travels with its set."""
+    rows=copy_steps(steps)
+    picked=rows[old]
+    groups=[list(g) for _,g in groupby(rows,key=lambda r:r.start_ms)]
+    positions={g[0].start_ms:i for i,g in enumerate(groups)}
+    a,b=positions[picked.start_ms],positions[rows[new].start_ms]
+    if a==b:
+        return rows,old
+    origin=rows[0].start_ms
+    spans=[y[0].start_ms-x[0].start_ms for x,y in zip(groups,groups[1:])]
+    spans.append(max((r.duration_ms or 0 for r in groups[-1]),default=0))
+    # A terminal hold has no length. Exchange its open end with the incoming
+    # last group for matching targets, without creating an artificial delay.
+    if not spans[-1] and max(a,b)==len(groups)-1:
+        incoming=a if b==len(groups)-1 else len(groups)-2
+        span=spans[incoming]
+        held={r.target for r in groups[-1]}
+        for row in groups[incoming]:
+            if row.target in held:
+                _set_length(row,None)
+        spans[-1]=span
+    groups.insert(b,groups.pop(a))
+    spans.insert(b,spans.pop(a))
+    ordered=[]
+    for group,span in zip(groups,spans):
+        if origin>2147483647:
+            raise ValueError("调整后开始时间超过 2147483647 毫秒")
+        for row in group:
+            row.start_ms=origin
+            ordered.append(row)
+        origin+=span
+    normalize_steps(ordered)
+    return ordered,ordered.index(picked)
+
+
+def align_signal(steps,old,new):
+    """Shift-drag changes one assignment, retaining all other timestamps."""
+    rows=copy_steps(steps)
+    picked=rows[old]
+    when=rows[new].start_ms
+    existing=next((s for s in rows if s.start_ms==when and s.target==picked.target),None)
+    if existing is not None:
+        if existing is not picked:
+            picked.req,existing.req=(timed_request(existing.req,picked.duration_ms),
+                                     timed_request(picked.req,existing.duration_ms))
+            picked.source,existing.source=existing.source,picked.source
+            picked.label,existing.label=existing.label,picked.label
+        return rows,rows.index(existing)
+    picked.start_ms=when
+    normalize_steps(rows)
+    return rows,rows.index(picked)
+
+
+def retime(steps,index,ms):
+    """Resize one interval. Keep adjacent updates on the same signal contiguous."""
+    if ms is not None and not 1<=ms<=2147483647:
+        raise ValueError("时长必须为 1 至 2147483647 毫秒，或填写到结束")
+    rows=copy_steps(steps)
+    _set_length(rows[index],ms)
+    return _shift_following(steps,rows,index)
 
 
 def change_steps(steps,dbc,index,request=None,start=0):
@@ -69,6 +193,8 @@ def change_steps(steps,dbc,index,request=None,start=0):
     item.start_ms=start
     item.source="编辑副本"
     item.label=item.req.signal_name or item.req.fault_type.value
+    if index is not None and item.target==rows[index].target and item.start_ms!=rows[index].start_ms:
+        return reschedule(steps,index,start,req)
     if (index is not None and item.target==rows[index].target and item.start_ms==rows[index].start_ms
             and item.duration_ms!=rows[index].duration_ms):
         rows,focus=retime(steps,index,item.duration_ms)
