@@ -1,0 +1,96 @@
+# 版本历史
+
+[项目首页](README.md) · [全部 Releases](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [所有标签](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tags)
+
+本仓库按 7 份本地发布快照建立版本记录。下表日期为原版本的本地文件日期，Git 提交和 Release 创建时间对应本次归档。Windows x64 包包含运行环境，完整解压后可直接启动。
+
+| 版本 | 原版日期 | 主要变化 | 操作说明 | 下载 |
+| --- | --- | --- | --- | --- |
+| [v2.5](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.5) | 2026-12-15 | CRC 与滚动计数器校验 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.5/使用说明_2.5.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.5/CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip) |
+| [v2.4](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.4) | 2026-12-14 | 输入值、时间与顺序编辑 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.4/使用说明_2.4.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.4/CANoe-Fault-Injection-Tool-v2.4-Windows-x64.zip) |
+| [v2.3.1](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.3.1) | 2026-12-14 | 表格内编辑持续时间 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.3.1/使用说明_2.3.1.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.3.1/CANoe-Fault-Injection-Tool-v2.3.1-Windows-x64.zip) |
+| [v2.3](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.3) | 2026-12-14 | 用例副本编辑与多信号同步 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.3/使用说明_2.3.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.3/CANoe-Fault-Injection-Tool-v2.3-Windows-x64.zip) |
+| [v2.2](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.2) | 2026-12-14 | 手动队列、用例库与日志 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.2/使用说明_2.2.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.2/CANoe-Fault-Injection-Tool-v2.2-Windows-x64.zip) |
+| [v2.1](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.1) | 2026-12-12 | 可调布局与多信号示例 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.1/使用说明_2.1.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.1/CANoe-Fault-Injection-Tool-v2.1-Windows-x64.zip) |
+| [v2.0](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tree/v2.0) | 2026-12-12 | 用例解析与分段执行 | [使用说明](https://github.com/ParsifalStrange/canoe-fault-injection-tool/blob/v2.0/使用说明_2.0.txt) | [Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.0/CANoe-Fault-Injection-Tool-v2.0-Windows-x64.zip) |
+
+## 核对下载文件
+
+以 v2.5 为例，在下载目录运行以下 PowerShell 命令。将输出与该版本记录的 SHA-256 对照，或下载同一 Release 中的 .sha256 文件进行比较。
+
+```powershell
+$zip = "CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip"
+(Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
+```
+
+v2.0 的 GitHub 包已移除一份与通用演示无关的项目专用数据库及其配置，使用下面的摘要校验发布副本。其余版本使用本地原始发布包。各版本解压目录中后来添加的个人用例、测量日志与本地数据库未纳入发布。
+
+## v2.5 · CRC 与滚动计数器校验
+
+按 DBC 提示候选字段，支持 11 种 CRC 预设、自定义参数、计数器区间及 JSON 规则。支持 ASC、BLF 离线分析和 ASC 追加跟踪，提供实际值与期望值、异常筛选、逐帧 CSV 报告。
+
+**试用建议**　打开“CRC 校验 → 运行示例”，核对 16 帧中有 11 帧通过、2 帧首帧、3 帧异常。
+
+[发布页](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/tag/v2.5) · [与上版对比](https://github.com/ParsifalStrange/canoe-fault-injection-tool/compare/v2.4...v2.5) · [校验文件](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.5/CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip.sha256)
+
+SHA-256  `0d763458c7827d0344be9c5a26679cb018e1f5b93e6ecad75db8772eb0a58d38`
+
+## v2.4 · 输入值、时间与顺序编辑
+
+活动故障表支持直接编辑输入值、计划开始和持续时间，支持按时长重算。支持拖动调整顺序、Shift 拖动调整同步组及 Ctrl+Z 撤销最近一次表格编辑。
+
+**试用建议**　将第二段开始时间改为 12.5 秒，检查前段结束和末段开始是否相应更新。
+
+[发布页](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/tag/v2.4) · [与上版对比](https://github.com/ParsifalStrange/canoe-fault-injection-tool/compare/v2.3.1...v2.4) · [校验文件](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.4/CANoe-Fault-Injection-Tool-v2.4-Windows-x64.zip.sha256)
+
+SHA-256  `fe7d91398d8fe24ae8700060bb09f4997f5328992a614b4bacbd24536afb5ca3`
+
+## v2.3.1 · 表格内编辑持续时间
+
+在活动故障表中双击持续时间，或选中单元格按 F2，支持秒与毫秒。调整单段时长后联动后续连续步骤，执行前可核对时间。
+
+**试用建议**　把第一段持续时间改为 2500ms，检查表内显示 2.5 秒，原文件保持不变。
+
+[发布页](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/tag/v2.3.1) · [与上版对比](https://github.com/ParsifalStrange/canoe-fault-injection-tool/compare/v2.3...v2.3.1) · [校验文件](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.3.1/CANoe-Fault-Injection-Tool-v2.3.1-Windows-x64.zip.sha256)
+
+SHA-256  `98a4281c8b3b01256d8d1a6a4c601a007646703a9f68290d5e572d77bfcec944`
+
+## v2.3 · 用例副本编辑与多信号同步
+
+在内存副本中新增、替换、删除步骤和信号，支持批量导出到新表。可将多个信号安排在同一计划时刻。实际同步能力由工程输入接口决定。
+
+**试用建议**　打开 `06_双信号同步.csv` 并选择 SYNC-01，检查点火和车速都从 0 秒开始。
+
+[发布页](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/tag/v2.3) · [与上版对比](https://github.com/ParsifalStrange/canoe-fault-injection-tool/compare/v2.2...v2.3) · [校验文件](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.3/CANoe-Fault-Injection-Tool-v2.3-Windows-x64.zip.sha256)
+
+SHA-256  `841409a0325ea437dab5f1d8db85d75c3bcf417ac14aa4a9b1ad9aec06bf9537`
+
+## v2.2 · 手动队列、用例库与日志
+
+支持一次准备多条手动输入、拖动排序、批量导入文件和勾选用例执行。增加执行过程记录与 CANoe Write 日志，便于区分手动恢复、用例结束与故障中断。
+
+**试用建议**　使用 `05_批量选择示例.csv` 打开用例库，选择两条用例，检查批次和执行顺序。
+
+[发布页](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/tag/v2.2) · [与上版对比](https://github.com/ParsifalStrange/canoe-fault-injection-tool/compare/v2.1...v2.2) · [校验文件](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.2/CANoe-Fault-Injection-Tool-v2.2-Windows-x64.zip.sha256)
+
+SHA-256  `1fd9dbeec438ef8796fd41f9228a470f357c0d9dfdd1eb175559b34f33429d89`
+
+## v2.1 · 可调布局与多信号示例
+
+支持拖动分隔条、保存窗口布局、紧凑模式与日志显隐。增加点火、门锁、车窗及发动机多信号示例，更新应用图标。
+
+**试用建议**　拖动分隔条后重新打开工具，检查布局是否保持，按 F6 切换日志。
+
+[发布页](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/tag/v2.1) · [与上版对比](https://github.com/ParsifalStrange/canoe-fault-injection-tool/compare/v2.0...v2.1) · [校验文件](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.1/CANoe-Fault-Injection-Tool-v2.1-Windows-x64.zip.sha256)
+
+SHA-256  `a03346e1c11c8f6042329acdc5f32b3f96e2272f0033ffc6a6d021037d8b5bc3`
+
+## v2.0 · 用例解析与分段执行
+
+从 CSV、XLSX、TXT 或粘贴文本解析步骤，依据 DBC 将变量名和常用别名映射到报文与信号。活动故障表按时序展示每次赋值。同一信号连续换值时保留最初的恢复值，支持最后一段保持到结束。
+
+**试用建议**　导入 `01_车速分段.csv`，检查三个开始时刻依次为 0、10、11 秒。
+
+[发布页](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/tag/v2.0) · [校验文件](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.0/CANoe-Fault-Injection-Tool-v2.0-Windows-x64.zip.sha256)
+
+SHA-256  `cd1614d132427d7d0fd4f697c1c7bc184a6080a608103590cea759738011c1e3`

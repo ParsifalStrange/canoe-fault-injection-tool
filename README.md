@@ -1,19 +1,91 @@
-# CANoe 故障注入工具 v2.5
+# CANoe 故障注入工具
 
-**CRC 与滚动计数器校验** · Windows x64 · Python 3.12 · CANoe 仿真工程
+**把一张测试用例表变成可检查、可编辑、可重复执行的 CAN 信号时序。**
 
-按 DBC 提示候选字段，支持 11 种 CRC 预设、自定义参数、计数器区间及 JSON 规则。支持 ASC、BLF 离线分析和 ASC 追加跟踪，提供实际值与期望值、异常筛选、逐帧 CSV 报告。
+面向 CANoe 仿真测试和软件验证人员。工具用 DBC 识别测试信号，按计划执行单条输入、手动队列或多条用例，记录下发、读回和恢复过程。v2.5 增加原始报文校验，支持从 ASC、BLF 日志检查应用层 CRC 与滚动计数器。
 
-[下载本版 Windows 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.5/CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip) · [本版操作说明](使用说明_2.5.txt) · [全部版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases)
+[下载 v2.5 Windows x64 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.5/CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip) · [全部 7 个版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [版本对照与校验值](CHANGELOG.md) · [操作手册](使用说明_2.5.txt) · [开发与测试](docs/development.md)
 
-## 快速体验
+![v2.5 的活动故障表。点火状态保持 6 秒，车速在第 3 秒从 80 改为 30](docs/images/schedule.png)
 
-解压完整的 Windows 包，双击 `Start-CANoe-Tool.cmd`。打开“CRC 校验 → 运行示例”，核对 16 帧中有 11 帧通过、2 帧首帧、3 帧异常。
+图中的 `SYNC-01` 一次安排两路信号。点火信号从第 0 秒保持到第 6 秒，车速前 3 秒为 80，后 3 秒为 30。两段车速之间直接换值。表内的“计划开始”和“实际下发”分别用于核对预定时序与执行时序。
 
-源码归档不带运行环境。开发时可在 Windows 上用 Python 3.12 创建虚拟环境，安装 `requirements.txt` 后从仓库根目录启动 `python -m app.main`。
+## 第一次使用
 
-连接已安装并授权的 CANoe 时使用 Simulated Bus。离线演练可以检查输入计划。实际功能结果需要结合工程输出单独判定。
+1. 在 [Releases](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) 下载文件名以 `Windows-x64.zip` 结尾的附件。完整解压到可写目录，双击 `Start-CANoe-Tool.cmd`。GitHub 自动生成的 Source code 压缩包供开发使用，运行方法见[源码启动](docs/development.md#从源码启动)。
+2. 首次演练请选择 **离线模拟**。在左侧确认已加载 `testTFS.dbc`，需要时选择 [示例数据库](canoe_project/simcan1/testTFS.dbc)。导入用例后可以先检查计划。
+3. 单击 **批量导入**，选择 [01_车速分段.csv](configs/cases/01_车速分段.csv)。在用例库中双击这一条，将它载入活动故障表。核对下表中的三个时刻。
+4. 依次选择 **连接 → 启动测量 → 开始用例**。观察第 10、11 秒的切换。最后一行保持为 0 时，点击 **结束并恢复**，检查操作日志和恢复结果。
 
-## 版本存档
+| 相对起点 | 示例目标 | 输入值 | 持续时间 | 下一步 |
+| --- | --- | ---: | --- | --- |
+| 0 s | `CAN1.EngineStatus.Velocity` | 200 | 10 s | 保留最初的恢复值 |
+| 10 s | 同一信号 | 50 | 1 s | 直接切换到下一段 |
+| 11 s | 同一信号 | 0 | 到结束 | 结束用例时尝试恢复初值 |
 
-本标签对应 2026-12-15 的本地版本。通过版本标签可对比源码、示例与测试。Windows 包 SHA-256 为 `0d763458c7827d0344be9c5a26679cb018e1f5b93e6ecad75db8772eb0a58d38`。
+如果只想检查 CRC，可直接打开 **CRC 校验 → 运行示例**，无需连接 CANoe。
+
+## 三种工作方式
+
+| 使用场景 | 从哪里开始 | 能核对什么 |
+| --- | --- | --- |
+| 离线演练 | 在主窗口选择“离线模拟” | 变量映射、时间计算、队列顺序和恢复逻辑 |
+| CANoe 仿真工程 | 选择“真实 CANoe”和本地 `.cfg`，工程使用 Simulated Bus | 测量、工程输入及读回、CANoe Write 输出和执行日志 |
+| 原始报文分析 | 打开“CRC 校验”，选择 ASC、BLF，或跟踪追加写入的 ASC | 已配置报文的实际字段、计算结果、重复、跳变与越界 |
+
+真实 CANoe 模式需要本机安装并授权的 CANoe。工具会准备工程工作副本，检查工程状态和测量条件。请使用隔离的仿真工程。当前工具的运行范围限于仿真测试和日志分析。
+
+## 怎么组织一次测试
+
+- **单条与手动队列**　从 DBC 树选择信号，填写物理值或原始值。可以单条执行，也可按 `Ctrl+Enter` 加入队列，拖动调整顺序后一次执行。运行期间相同目标的新值沿用原来的恢复基准。
+- **批量导入与选择**　支持 CSV、XLSX、TXT 和兼容的 YAML 用例。用 `Ctrl+L` 打开用例库，按文件、工作表、用例编号或标题查找。可以跨文件勾选，一批用例使用同一份 DBC。
+- **调整时序**　双击蓝色的输入值、计划开始或持续时间，按 Enter 提交。可用 `F2` 编辑、`Ctrl+Z` 撤销、`Alt+↑/↓` 排序、Shift 拖动调整同步组。编辑在副本中完成，批量导出可生成新表。
+- **同步输入**　同一计划时刻可安排不同信号。支持成组提交的工程可以一次应用一组输入。普通接口连续写入后逐项检查读回，实际时间取决于 COM 调用和仿真调度。
+- **停止与恢复**　有保持项的用例可在检查完成后点击“下一用例”。“结束并恢复”会取消剩余步骤并尝试恢复。遇到失败或恢复未确认时，查看技术日志再继续下一批。
+
+### 随包用例
+
+| 文件 | 建议核对的内容 | 配套数据库 |
+| --- | --- | --- |
+| [01 车速分段](configs/cases/01_车速分段.csv) | 中文别名、连续换值与末段保持 | `testTFS.dbc` |
+| [02 多信号时序](configs/cases/02_多信号时序.csv) | 宽表中同一行的多个信号 | `testTFS.dbc` |
+| [03 点火、门锁、车窗](configs/cases/03_点火门锁车窗.csv) | 跨报文输入与小数秒 | `testTFS.dbc` |
+| [04 发动机多信号](configs/cases/04_发动机多信号_离线.csv) | 离线演练及预期列处理 | [demo.dbc](sample_dbc/demo.dbc) |
+| [05 批量选择](configs/cases/05_批量选择示例.csv) | 同一文件的多条用例与批次切换 | `testTFS.dbc` |
+| [06 双信号同步](configs/cases/06_双信号同步.csv) | 同报文与跨报文的两个同步场景 | `testTFS.dbc` |
+
+更多输入示例、时间单位、同名信号处理和常见问题见 [测试人员指南](docs/testing.md)。
+
+## CRC 与滚动计数器
+
+![CRC 示例的仅异常视图，包含一次 CRC 不匹配、一次计数器重复和一次跳变](docs/images/crc.png)
+
+[示例 DBC](sample_dbc/CRC_Demo.dbc) · [两条规则](configs/crc_demo/rules.json) · [16 帧原始记录](configs/crc_demo/example.asc) · [逐帧校验报告](configs/crc_demo/示例校验报告.csv)
+
+内置示例共 16 帧。11 帧通过，2 帧用于建立各报文的计数基准，另有 3 帧异常。选择“仅异常”后，可对照以下结果验证工具。
+
+| 时间 | 报文 | 实际值 | 期望值 | 判定 |
+| --- | --- | --- | --- | --- |
+| 0.030 s | `BenchStatus` · `0x321` | `0x84` | `0x85` | CRC 不匹配 |
+| 0.040 s | 同上 | 1 | 2 | 计数器重复 |
+| 0.050 s | 同上 | 4 | 2 | 计数器跳变 |
+
+- 工具按名称提示候选字段。项目通信规范决定算法、覆盖范围、固定 Data ID 和计数区间。支持 11 种 CRC 预设和自定义参数，可单独启用 CRC 或计数器。
+- 默认 `testTFS.dbc` 没有 CRC 字段。练习编辑时请加载 `CRC_Demo.dbc`，导入配套 JSON 后打开 `example.asc`。规则按 DBC 内容的 SHA-256 指纹区分。
+- **跟踪 ASC** 从当前文件末尾读取新增完整记录。活动故障表显示该通道、该报文最近一帧的结果。完整报告和规则快照保存在 `logs/crc/`。
+- 当前实现只读分析应用层数据，未实现发送端 CRC 自动重算、ARXML 解析或完整 AUTOSAR E2E 状态机。判断 ECU 是否接受输入，仍需检查被测功能输出和预期行为。
+
+## 怎么判断测试结果
+
+| 证据 | 可以说明什么 | 建议继续核对 |
+| --- | --- | --- |
+| 活动故障表、技术日志 | 是否已下发、读回何值、是否成功恢复 | 实际时刻与预定时刻的差异 |
+| 工程 FI 处理器回执 | 工程对命令给出了应答 | 对于干扰请求，“仅回执”仍需检查实际报文 |
+| ASC 或 BLF 校验结果 | 报文是否满足当前启用的规则 | 通道、记录方向、丢帧及规则版本 |
+| CANoe 工程输出与被测功能响应 | 观察到的行为 | 用例预期、时间容差和最终判定 |
+
+## 版本与维护
+
+[版本历史](CHANGELOG.md)列出 v2.0、v2.1、v2.2、v2.3、v2.3.1、v2.4 和 v2.5 的标签、功能变化与下载入口。版本按指定目录中的发布快照重建，Git 提交时间对应归档操作，原版日期单独列出。
+
+当前源码的模块职责、测试指令、工程副本和日志路径见 [开发与测试](docs/development.md)。项目包含 Windows 运行环境和第三方依赖的使用说明。使用工程样例和分发文件时，请遵守对应组件的授权条件。
