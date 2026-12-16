@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 from .canoe_client import CanoeClient, CanoeError
 from .dbc_model import DbcModel
+from .bench_lab import BenchLab, trial
 from .models import (
     ActiveFault,
     FaultRequest,
@@ -91,6 +92,7 @@ class FaultService:
         self._log = log or (lambda msg: None)
         self._queue: "queue.Queue[_Command | None]" = queue.Queue()
         self._active: dict[str, ActiveFault] = {}
+        self._lab_jobs = {}
         self._verified_signals: dict[str, tuple[FaultRequest, tuple]] = {}
         self._demo_velocity_fault: tuple[str, int] | None = None
         self._demo_ignition_fault: tuple[str, int] | None = None
@@ -243,6 +245,19 @@ class FaultService:
             raise FaultError("CANoe 未连接")
         if not self._client.is_measurement_running():
             raise FaultError("CANoe 未在测量中")
+        lab = self._lab_request(req)
+        if lab:
+            try:
+                trial(req)
+            except ValueError as exc:
+                raise FaultError(str(exc)) from exc
+            if req.fault_id and req.fault_id in self._active:
+                raise FaultError("重复的故障编号")
+            return
+        if req.protection_request and not req.dry_run and self._dbc:
+            from .bench_fixture import DBC, NAMES
+            if getattr(self._dbc,'digest',None)==DBC and req.message_name in NAMES:
+                raise FaultError('TxBench 干扰未就绪。请使用本版 TxBench 工程和默认发送规则，勾选启用后再从工具启动测量。')
         tx_fields = getattr(self._client, "tx_fields", None)
         if not req.dry_run and isinstance(tx_fields, set):
             ch = (req.bus or 'CAN1').strip().casefold()
@@ -343,6 +358,7 @@ class FaultService:
             self._active.clear()
             self._requests.clear()
             self._verified_signals.clear()
+            self._lab_jobs.clear()
             self._demo_velocity_fault = None
             self._demo_ignition_fault = None
             self._last_message = "活动故障表已清空"
@@ -446,12 +462,80 @@ class FaultService:
             del self._verified_signals[s.fid]
             self._remove_active(s.fid)
 
+    def _lab_request(self, req):
+        lab = getattr(self._client, 'bench_lab', None)
+        if req.protection_request and isinstance(lab, BenchLab):
+            return lab
+        return None
+
+    def _start_lab(self, lab, req, fid):
+        job = lab.begin(req)
+        self._register_active(req, fid, job.label)
+        with self._lock:
+            self._lab_jobs[fid] = (lab, req.message_name, time.monotonic())
+            self._active[fid].status = FaultStatus.LAB_WAIT
+        if req.trigger_mode == TriggerMode.TIMED:
+            self._schedule_auto_recover(fid, req.duration_ms)
+        self._set_message(f'TxBench {req.message_name} 已提交，等待示例发送帧 · {job.label}')
+
+    def _poll_lab(self):
+        changed = False
+        for fid,(lab,name,submitted) in list(self._lab_jobs.items()):
+            if lab.closed:
+                self._lab_jobs.pop(fid,None)
+                self._remove_active(fid)
+                self._set_message(f'TxBench {name} 随测量停止，已结束本次干扰')
+                changed=True
+                continue
+            try:
+                job = lab.progress(name)
+                if job.done:
+                    self._lab_jobs.pop(fid, None)
+                    self._remove_active(fid)
+                    plan = self._plan if self.plan_running else None
+                    if plan:
+                        for target,step in list(plan.live.items()):
+                            if step.fid == fid:
+                                del plan.live[target]
+                                getattr(plan,'timers',{}).pop(target,None)
+                                step.status = "已完成"
+                                step.detail = job.label
+                    self._set_message(f'TxBench {name} 已处理 {job.frames} 帧，后续帧恢复正常规则。请用接收复核或 Trace 核对。')
+                    changed = True
+                    continue
+                with self._lock:
+                    row = self._active.get(fid)
+                    if row is None:
+                        continue
+                    if job.frames and (row.status != FaultStatus.LAB_RUN or (job.frames % 5 == 0 and row.value != job.label)):
+                        if row.status != FaultStatus.LAB_RUN:
+                            self._set_message(f'TxBench {name} 发送端已处理首帧。异常结果以原始帧复核为准。')
+                        row.status = FaultStatus.LAB_RUN
+                        row.value = job.label
+                        changed = True
+                    elif not job.frames and time.monotonic()-submitted > 1.5:
+                        raise CanoeError('尚未观察到示例发送帧，请检查测量和发送节点')
+            except Exception as exc:
+                with self._lock:
+                    row = self._active.get(fid)
+                    if row and row.status != FaultStatus.UNKNOWN:
+                        row.status = FaultStatus.UNKNOWN
+                        self._set_message(f'TxBench {name} 未确认，{exc}')
+                        changed = True
+        if changed:
+            self._emit()
+
     def _consume(self) -> None:
         while True:
+            if self._lab_jobs:
+                self._poll_lab()
             if self.plan_running:
                 self._plan.advance(self)
             try:
-                cmd = self._queue.get(timeout=self._plan.wait() if self.plan_running else None)
+                wait = self._plan.wait() if self.plan_running else None
+                if self._lab_jobs:
+                    wait = min(.08,wait) if wait is not None else .08
+                cmd = self._queue.get(timeout=wait)
             except queue.Empty:
                 continue
             if cmd is None:
@@ -520,6 +604,13 @@ class FaultService:
 
         resolved_value = self._resolve_value(req)
 
+        lab = self._lab_request(req)
+        if lab:
+            if dry_run:
+                self._set_message(f'dry-run：TxBench {req.message_name} {req.fault_type.value} {trial(req).label}，未执行')
+            else:
+                self._start_lab(lab,req,fid)
+            return
         command_lines = self._build_command(req, fid, resolved_value)
         if dry_run:
             self._set_message("dry-run：" + "; ".join(command_lines))
@@ -661,6 +752,16 @@ class FaultService:
     # 停止 / 恢复
     # ------------------------------------------------------------------
     def _execute_stop(self, fault_id: str) -> None:
+        if fault_id in self._lab_jobs:
+            lab,name,_ = self._lab_jobs[fault_id]
+            if not lab.closed:
+                lab.stop(name)
+            del self._lab_jobs[fault_id]
+            self._remove_active(fault_id)
+            self._set_message(f'TxBench {name} 已停止干扰，恢复正常规则')
+            return
+        if fault_id not in self._active:
+            return
         if self._restore_demo_ignition(fault_id) or self._restore_demo_velocity(fault_id):
             return
         verified = self._verified_signals.get(fault_id)
@@ -690,6 +791,7 @@ class FaultService:
         problems=[]
         controlled=[entry[0] for entry in (self._demo_velocity_fault,self._demo_ignition_fault) if entry]
         controlled.extend(self._verified_signals)
+        controlled.extend(self._lab_jobs)
         for fault_id in controlled:
             try:
                 self._execute_stop(fault_id)
@@ -697,7 +799,7 @@ class FaultService:
                 problems.append(f"{fault_id} {exc}")
         if problems:
             raise CanoeError("以下故障恢复未确认："+"；".join(problems))
-        if getattr(self._client, "uses_verified_signal_override", False) is True and not self.list_active():
+        if (getattr(self._client, "uses_verified_signal_override", False) is True or isinstance(getattr(self._client,'bench_lab',None),BenchLab)) and not self.list_active():
             self._set_message("全部故障已恢复")
             return
         self._client.check_fi_ready()

@@ -128,6 +128,8 @@ class FaultConfigPanel(QWidget):
             self._fields.append((label,widget))
         self._layout_key=None
         self._type_combo.currentIndexChanged.connect(self._reflow)
+        self._mode_combo.currentIndexChanged.connect(self._reflow)
+        self._count_spin.setToolTip("TxBench 按输出帧数计数，定时和帧数同时设置时先到先停")
         self._trigger_combo.currentIndexChanged.connect(self._trigger_changed)
         self.scroll.viewport().installEventFilter(self)
         self._trigger_changed()
@@ -182,10 +184,10 @@ class FaultConfigPanel(QWidget):
         typ=self._selected_fault_type()
         disturb=typ in (FaultType.CHECKSUM_DISTURB,FaultType.COUNTER_DISTURB)
         self._value_edit.setPlaceholderText("新周期 (ms)" if typ==FaultType.CYCLE_TIME_CHANGE else "输入故障值")
-        self._type_combo.setToolTip("干扰依赖工程专用执行器，Ack 仅表示收到指令。查看实际报文请打开 CRC 校验。" if disturb else "")
+        self._type_combo.setToolTip("TxBench 手动干扰示例支持逐帧测试。其他工程需专用执行器，回执不能证明帧已改变。" if disturb else "")
         if disturb:
-            self._value_edit.setPlaceholderText("需工程支持，Ack 仅为回执")
-        self._value_edit.setEnabled(typ!=FaultType.MESSAGE_DROP)
+            self._value_edit.setPlaceholderText(("整数或 0x 十六进制","沿用上一帧","自动生成","非零整数，如 1")[self._mode_combo.currentIndex()])
+        self._value_edit.setEnabled(typ!=FaultType.MESSAGE_DROP and not (disturb and self._mode_combo.currentIndex() in (1,2)))
         self._value_kind_combo.setEnabled(typ==FaultType.SIGNAL_OVERRIDE)
         pairs=2 if self.scroll.width()>=367 else 1
         separate=self.scroll.width()<485
@@ -252,7 +254,7 @@ class FaultConfigPanel(QWidget):
             bus=self._bus_combo.currentText(),
             message_name=self._message_name,
             signal_name=self._signal_name,
-            value=self._value_edit.text().strip() or None,
+            value=(self._value_edit.text().strip() or None) if self._value_edit.isEnabled() else None,
             value_kind=ValueKind(self._value_kind_combo.currentData()),
             duration_ms=duration,
             trigger_mode=self._selected_trigger_mode(),

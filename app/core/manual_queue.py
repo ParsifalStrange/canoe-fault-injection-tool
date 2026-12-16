@@ -135,6 +135,8 @@ class ManualTimeline(Timeline):
     def wait(self):
         if self.cancel.is_set() or self.origin is None:
             return 0
+        if any(s.req.protection_request and s.req.disturbance_count > 0 and s.detail=='TxBench' for s in self.live.values()):
+            return .06
         if self.timers:
             return min(.25,max(0,min(self.timers.values())-time.monotonic()))
         if self.index<len(self.steps):
@@ -154,7 +156,8 @@ class ManualTimeline(Timeline):
             for step in due:
                 del self.timers[step.target]
             waiting=(self.index<len(self.steps) and now<self.origin+self.steps[self.index].start_ms/1000)
-            if self.timers or waiting:
+            counted = any(s.fid in getattr(service,'_lab_jobs',{}) and s.req.disturbance_count > 0 and s not in due for s in self.live.values())
+            if self.timers or waiting or counted:
                 if due:
                     self.release(service,due)
                     service._emit()
@@ -196,13 +199,15 @@ class ManualTimeline(Timeline):
                     if previous:
                         previous.status="已完成"
                     s.fid=fid
+                    if fid in getattr(service,'_lab_jobs',{}):
+                        s.detail='TxBench'
                     s.confirmed_ms=self.elapsed()
                     self.live[s.target]=s
                     s.status="执行中" if s.duration_ms else "保持中"
                     service._log(f"[{self.run_id}] {s.source} +{instant} ms {s.req.bus} "
                                  f"{s.req.message_name}.{s.req.signal_name or s.req.fault_type.value}"
                                  f"={s.req.value}，时长 {s.duration_ms or '保持'}，"
-                                 f"+{s.confirmed_ms} ms {s.req.receipt_label}，ID={fid}")
+                                 f"+{s.confirmed_ms} ms {'TxBench 已提交' if s.detail=='TxBench' else s.req.receipt_label}，ID={fid}")
             origin=time.monotonic()
             self.timers={s.target:origin+s.duration_ms/1000 for s in starts if s.duration_ms}
             self.index=end

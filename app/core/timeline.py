@@ -98,9 +98,11 @@ class Timeline:
                         if old:
                             old.status = "已完成"
                         s.fid = fid
+                        if fid in getattr(service,'_lab_jobs',{}):
+                            s.detail = 'TxBench'
                         self.live[s.target] = s
                         s.status = "保持中" if s.end_ms is None else "执行中"
-                        service._log(f"[{self.run_id}] 用例 +{instant} ms  {s.req.bus} {s.req.message_name}.{s.req.signal_name} = {s.req.value} {s.req.receipt_label}")
+                        service._log(f"[{self.run_id}] 用例 +{instant} ms  {s.req.bus} {s.req.message_name}.{s.req.signal_name} = {s.req.value} {'TxBench 已提交' if s.detail=='TxBench' else s.req.receipt_label}")
                     if any(s.end_ms is not None and self.elapsed() > s.end_ms+20 for s in group):
                         raise RuntimeError(f"{group[0].source} 确认耗时超过本段计划，请检查报文周期或延长时长")
             if self.cancel.is_set() or (not self.events and not self.live):

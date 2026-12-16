@@ -35,7 +35,7 @@ from app.core.dbc_model import DbcModel
 from app.core.fault_service import FaultError, FaultService
 from app.core.models import FAULT_TYPE_LABELS, FaultRequest, FaultType
 from app.core.case_plan import read_file, make_plan
-from app.core.models import TriggerMode
+from app.core.models import TriggerMode, DISTURBANCE_MODES
 from app.core.canoe_client import DEMO_CFG
 from app.ui.panels.active_fault_table import ActiveFaultTable
 from app.ui.panels.connection_panel import ConnectionPanel
@@ -56,7 +56,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self.setWindowTitle(f"CANoe 故障注入工具 v{__version__}")
         self.setWindowIcon(QIcon(ICON))
         self.setStyleSheet(THEME)
-        self._layout_settings=QSettings("FaultBench","Layout26")
+        self._layout_settings=QSettings("FaultBench","Layout261")
         self.setMinimumSize(580,400)
         screen=self.screen().availableGeometry()
         self.resize(min(1220,screen.width()-40),min(800,screen.height()-66))
@@ -486,6 +486,10 @@ class MainWindow(QMainWindow,CaseEditor):
                 self._on_log(f"已提交预演请求：{fid}，不会写入")
             else:
                 detail=f"确认后 {req.duration_ms} ms 自动恢复" if req.trigger_mode==TriggerMode.TIMED else "保持至停止或更新"
+                if req.protection_request and getattr(self._client,'bench_lab',None):
+                    count = req.disturbance_count
+                    if count > 0:
+                        detail = f'处理 {count} 帧后恢复' + (f'，最长 {req.duration_ms} ms' if req.trigger_mode==TriggerMode.TIMED else '')
                 self._on_log(f"已提交单条注入 {fid}，{detail}。"+("整组执行请点击活动故障栏的执行按钮。" if self.active_table.steps else ""))
             self.injection_tree.record_recent(
                 req.message_name or "", req.signal_name or "", req.bus or "CAN1"
@@ -504,8 +508,15 @@ class MainWindow(QMainWindow,CaseEditor):
             f"故障值：{req.value or '-'}\n"
             f"触发方式：{req.trigger_mode.value}"
         )
+        if req.protection_request:
+            count = req.disturbance_count
+            msg+=f"\n干扰模式：{DISTURBANCE_MODES[req.disturbance_mode]}    次数：{count if count>0 else '无限'}"
+            if req.dry_run:
+                msg+="\n仅预演，不写入"
+            elif getattr(self._client,'bench_lab',None):
+                msg+="\nTxBench 仿真示例，结束后自动恢复正常规则。"
         if req.trigger_mode==TriggerMode.TIMED:
-            msg+=f"（确认后 {req.duration_ms} ms 自动恢复）"
+            msg+=f"\n定时上限：{req.duration_ms} ms"
         if self.active_table.steps:
             msg+="\n本次只执行右侧单条配置。整组执行请使用活动故障栏的按钮。"
         return (

@@ -40,6 +40,8 @@ class FaultStatus(str, Enum):
     """
 
     OK = "ok"
+    LAB_WAIT = '待发帧'
+    LAB_RUN = '仿真中'
     ACK_ONLY = "仅回执"
     UNKNOWN = "unknown"
     TIMEOUT = "timeout"
@@ -138,6 +140,8 @@ VALUE_KIND_LABELS = {
 
 FAULT_STATUS_LABELS = {
     FaultStatus.OK: "ok",
+    FaultStatus.LAB_WAIT: '待发帧',
+    FaultStatus.LAB_RUN: '仿真中',
     FaultStatus.ACK_ONLY: "仅回执",
     FaultStatus.UNKNOWN: "unknown",
     FaultStatus.TIMEOUT: "timeout",

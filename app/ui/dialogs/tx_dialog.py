@@ -43,6 +43,8 @@ class TxDialog(QDialog):
         self.title=ShortLabel()
         self.title.setProperty('title',True)
         header.addWidget(self.title,1)
+        self.lab=btn(header,'手动干扰示例',self._lab,True)
+        self.lab.setToolTip('载入 TxBench，准备一次 CRC 异常。不会自动连接或发送。')
         self.sample=btn(header,'载入示例用例',self._sample)
         self.demo=btn(header,'离线自测',self._demo,True)
         self.demo.setToolTip('在独立的虚拟发送端生成 16 帧并逐帧复核，不连接 CANoe，不替换当前用例')
@@ -195,7 +197,9 @@ class TxDialog(QDialog):
         self.save.setEnabled(bool(self.tx.rules))
         self.sync.setEnabled(ready and bool(self.tx.model))
         self.inspect.setEnabled(existing and ready)
+        self.lab.setEnabled(ready)
         self.sample.setEnabled(ready)
+        self.demo.setEnabled(ready)
         self.demo.setEnabled(ready)
         self.read.setEnabled(bool(self.tx.rules))
 
@@ -244,6 +248,29 @@ class TxDialog(QDialog):
         path,_=QFileDialog.getSaveFileName(self,'另存为新文件','TX_rules.json','规则 (*.json)')
         if path:
             save_profile(path,self.tx.model,self.tx.rules)
+
+    def _lab(self):
+        from app.core.models import FaultRequest,FaultType
+        from app.core.bench_fixture import matches
+        w=self.tx.win
+        if w._client or w.active_table.steps or w._queued:
+            raise ValueError('请在未连接且没有计划的窗口中准备手动示例')
+        w.connection_panel._cfg_edit.setText(str(SAMPLE/'Configuration2.cfg'))
+        w.connection_panel._mode_combo.setCurrentIndex(0)
+        w._on_load_dbc(str(SAMPLE/'testTFS.dbc'))
+        if not self.tx.model:
+            return
+        if not matches(self.tx.model,self.tx.rules):
+            self.tx.rules=read_profile(SAMPLE/'rules.json',self.tx.model)
+            self.tx._notify()
+        self.arm.setChecked(True)
+        req=FaultRequest(message_name='BenchStatus',fault_type=FaultType.CHECKSUM_DISTURB,
+                         disturbance_mode=3,disturbance_count=1,value='1')
+        w.injection_tree.reveal(req)
+        w.fault_config.apply_case(req)
+        w.fault_config._confirm_check.setChecked(True)
+        w._on_log('已准备 TxBench 手动示例，默认离线。可切换真实 CANoe 的 Simulated Bus。连接并启动测量后，点击单条注入。')
+        self.hide()
 
     def _sample(self):
         w=self.tx.win

@@ -160,6 +160,7 @@ class RealCanoeClient(CanoeClient):
             raise CanoeError("请选择 CANoe 工程（.cfg）")
         try:
             app = win32com.client.DispatchEx("CANoe.Application")
+            self.bench_copy = False
             original = Path(cfg_path)
             demo=self._is_bundled_demo(original)
             working = self._reusable_demo_workspace(app, original)
@@ -170,6 +171,8 @@ class RealCanoeClient(CanoeClient):
                 if bool(app.Configuration.Modified):
                     raise CanoeError("当前 CANoe 工程有未保存的改动。请先在 CANoe 中处理这些改动，再重新连接。")
                 working = stage_project(original)
+                from .bench_fixture import stage_fixture
+                self.bench_copy = stage_fixture(original, working)
                 if demo:
                     prepare_demo_velocity_range(working)
                 app.Open(str(working), False, False)

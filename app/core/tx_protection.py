@@ -76,7 +76,7 @@ class TxMessage:
                     if any(i in c.indexes for i,_,_ in raw_bits(sig)):
                         raise ValueError('当前分块覆盖了其他 CRC 字段，请按保护块设置覆盖范围')
 
-    def send_virtual(self, payload):
+    def send_virtual(self, payload, lab=None):
         if len(payload)!=self.msg.length:
             raise ValueError(f'{self.msg.name} 的帧长与 DBC 不符')
         frame = bytearray(payload)
@@ -85,11 +85,16 @@ class TxMessage:
             r = c.rule
             if r.counter:
                 n = self.next_values[r.counter]
+                if lab is not None:
+                    n = lab.sample(self.msg.name,2,n)
                 write_raw(frame,self.msg.get_signal_by_name(r.counter),n)
                 next_values[r.counter] = r.minimum if n == c.maximum else n + 1
         for c in self.blocks:
             if c.rule.crc_field:
-                write_raw(frame,self.msg.get_signal_by_name(c.rule.crc_field),c.calculate(frame))
+                crc = c.calculate(frame)
+                if lab is not None:
+                    crc = lab.sample(self.msg.name,1,crc)
+                write_raw(frame,self.msg.get_signal_by_name(c.rule.crc_field),crc)
         raw = bytes(frame)
         self.last_checks = [c.check(raw) for c in self.blocks]
         self.failed += int(any(v.status==BAD for v in self.last_checks))
@@ -187,6 +192,7 @@ def asc_line(tx,timestamp):
 class VirtualPublisher:
     """The offline client publishes only into a local ASC stream."""
     def __init__(self,model,rules,path):
+        self.lab=None
         self.messages=compile_tx(model,rules)
         self.path=Path(path)
         self.path.parent.mkdir(parents=True,exist_ok=True)
@@ -202,8 +208,14 @@ class VirtualPublisher:
             for name,tx in self.messages.items():
                 if self.due[name]>ms:
                     continue
-                tx.send_virtual(tx.virtual_payload(active))
-                self.f.write(asc_line(tx,ms/1000))
+                if self.lab is None:
+                    tx.send_virtual(tx.virtual_payload(active))
+                    self.f.write(asc_line(tx,ms/1000))
+                else:
+                    with self.lab.lock:
+                        tx.send_virtual(tx.virtual_payload(active),self.lab)
+                        self.f.write(asc_line(tx,ms/1000))
+                        self.lab.emitted(name)
                 self.due[name]=ms+max(1,tx.msg.cycle_time or 100)
             self.f.flush()
 

@@ -7,6 +7,8 @@ from PyQt6.QtCore import QTimer, Qt
 from app.core.canoe_client import CanoeError, RealCanoeClient, FakeCanoeClient
 from app.core.tx_protection import compile_tx, save_profile, read_profile, VirtualPublisher
 from app.core.tx_simulation import prepare_workspace
+from app.core.bench_lab import BenchLab
+from app.core.bench_fixture import matches, attach_fixture
 
 ROOT=Path(__file__).resolve().parents[2]
 SAMPLE=ROOT/'examples'/'TxBench'
@@ -101,12 +103,17 @@ class TxController:
         from hashlib import sha256
         work=None
         pub=None
+        lab=None
         try:
             if sha256(Path(model.path).read_bytes()).hexdigest()!=model.digest:
                 raise ValueError('DBC 文件内容已变动，请重新加载并确认规则')
             streams=compile_tx(model,self.rules)
+            fixture=matches(model,self.rules)
             if isinstance(client,RealCanoeClient):
                 work=prepare_workspace(client,model,streams)
+                if fixture and getattr(client,'bench_copy',False):
+                    attach_fixture(work)
+                    lab=BenchLab(client)
                 work.install()
                 self.workspace=work
                 self.win._on_log('发送端已定位仿真副本中的发送点  '+'，'.join(work.summary))
@@ -114,11 +121,19 @@ class TxController:
                 path=ROOT/'logs'/'tx'/datetime.now().strftime('%Y%m%d_%H%M%S_%f_TX.asc')
                 pub=VirtualPublisher(model,self.rules,path)
                 save_profile(path.with_suffix('.json'),model,self.rules)
+                if fixture:
+                    lab=pub.lab=BenchLab()
                 pub.tick(0,[])
             else:
                 raise ValueError('当前客户端没有可验证的仿真发送接口')
             client.tx_fields={(f'can{t.channel}',name,s) for name,t in streams.items() for s in t.fields}
+            if lab and work:
+                for slot in (0,1):
+                    client.read_sysvar(f'TxBenchLab::Ticket{slot}')
+                    client.read_sysvar(f'TxBenchLab::Echo{slot}')
+                    client.read_sysvar(f'TxBenchLab::Frames{slot}')
             client.start_measurement()
+            client.bench_lab=lab
         except Exception as exc:
             client.tx_fields=set()
             if pub:
@@ -145,6 +160,8 @@ class TxController:
         else:
             self.status='仿真副本已编译并启动。实际帧请在 Trace 或“CRC 校验”中复核。'
             self.timer.start(800)
+        if lab:
+            self.win._on_log('TxBench 干扰已就绪。请选择 BenchStatus 或 BenchDetail 报文行，使用校验和干扰或计数器干扰。')
         self.win._on_log(f'发送端启用 {len(streams)} 条报文 / {len(self.rules)} 个保护块。{self.status}')
         self._notify()
 
@@ -191,6 +208,10 @@ class TxController:
                 self._notify()
                 raise CanoeError(self.status) from exc
         if self.win._client is not None:
+            lab=getattr(self.win._client,'bench_lab',None)
+            if lab is not None:
+                lab.close()
+                self.win._client.bench_lab=None
             self.win._client.tx_fields=set()
         self._notify()
 

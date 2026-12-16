@@ -367,7 +367,7 @@ class ActiveFaultTable(QWidget):
                       seconds(s.duration_ms) if s.duration_ms is not None else "到结束",
                       "—" if s.actual_ms is None else seconds(s.actual_ms),s.status,"—","查看信号"]
             if req.protection_request and s.status in ("执行中","保持中"):
-                values[7] = "仅回执"
+                values[7] = '仿真中' if s.detail == 'TxBench' else '仅回执'
             if not self.busy:
                 values[0]=f"≡  {i+1:02d}  {s.label}"
                 values[9]="拖动调序"
@@ -384,7 +384,7 @@ class ActiveFaultTable(QWidget):
             if s.status in ("执行中","保持中","写入中","失败"):
                 focus = i
         for i,f in enumerate(self._manual,len(self.steps)):
-            target = f"{f.message_name}.{f.signal_name}" if f.signal_name else f.message_name
+            target = f"{f.message_name}.{f.signal_name}" if f.signal_name else f'{f.message_name} / {FAULT_TYPE_LABELS[f.fault_type]}'
             label = FAULT_TYPE_LABELS[f.fault_type]
             values = [f.fault_id,f.bus,target,f.value,"手动",seconds(f.duration_ms) if f.trigger_mode==TriggerMode.TIMED and f.duration_ms else "手动",
                       f.started_at.strftime("%H:%M:%S"),f.status.value,"—"]
