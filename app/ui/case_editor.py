@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
-from app.core.case_edits import change_steps, copy_steps, export_batch
+from app.core.case_edits import change_steps, copy_steps, export_batch, retime, duration_input, timed_request
 from app.core.case_library import Entry
 from app.core.manual_queue import group_range, manual_steps
 from app.ui.dialogs.case_library import LibraryDialog
@@ -16,6 +16,7 @@ class CaseEditor:
         self._copies={}
         self._queue_source=None
         t=self.active_table
+        t.duration_delegate.changed.connect(self._edit_duration)
         t.add_step.clicked.connect(lambda:self._edit_plan("add"))
         t.edit_step.clicked.connect(lambda:self._edit_plan("update"))
         t.drop_step.clicked.connect(lambda:self._edit_plan("remove"))
@@ -97,6 +98,41 @@ class CaseEditor:
             self._on_log(f"修改未生效：{exc}")
             QMessageBox.warning(self,"请核对用例",str(exc))
             return
+        self._save_copy(rows,focus,manual)
+
+    def _edit_duration(self,index,text):
+        t=self.active_table
+        if not self._can_edit() or not 0<=index<len(t.steps):
+            return
+        item=t.steps[index]
+        try:
+            ms=duration_input(text)
+            if ms==item.duration_ms:
+                return
+            if self._queued:
+                reqs=list(self._queued)
+                reqs[index]=timed_request(reqs[index],ms)
+                self._show_queued(reqs,index)
+            else:
+                old=self._batch[self._batch_pos][1] if self._batch else t.steps
+                manual=bool(self._batch and self._batch[self._batch_pos][2])
+                if manual:
+                    reqs=[s.req for s in old]
+                    reqs[index]=timed_request(reqs[index],ms)
+                    rows,focus=manual_steps(reqs,self._dbc_model),index
+                else:
+                    rows,focus=retime(old,index,ms)
+                self._save_copy(rows,focus,manual)
+            def label(value):
+                return f"{value} ms" if value else "到结束"
+            target=f"{item.req.bus} {item.req.message_name}.{item.req.signal_name or item.req.fault_type.value}"
+            self._on_log(f"{target} 开始 {item.start_ms} ms，持续时间已从 {label(item.duration_ms)} 改为 {label(ms)}，已重新计算后续时间")
+        except ValueError as exc:
+            self._on_log(f"时长未修改：{exc}")
+            QMessageBox.warning(self,"请核对持续时间",str(exc))
+
+    def _save_copy(self,rows,focus,manual):
+        t=self.active_table
         if self._batch:
             entry=self._batch[self._batch_pos][0]
             self._batch[self._batch_pos]=(entry,rows,manual)

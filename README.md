@@ -1,14 +1,14 @@
-# CANoe 故障注入工具 v2.3
+# CANoe 故障注入工具 v2.3.1
 
-**用例副本编辑与多信号同步** · Windows x64 · Python 3.12 · CANoe 仿真工程
+**表格内编辑持续时间** · Windows x64 · Python 3.12 · CANoe 仿真工程
 
-在内存副本中新增、替换、删除步骤和信号，支持批量导出到新表。可将多个信号安排在同一计划时刻。实际同步能力由工程输入接口决定。
+在活动故障表中双击持续时间，或选中单元格按 F2，支持秒与毫秒。调整单段时长后联动后续连续步骤，执行前可核对时间。
 
-[下载本版 Windows 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.3/CANoe-Fault-Injection-Tool-v2.3-Windows-x64.zip) · [本版操作说明](使用说明_2.3.txt) · [全部版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases)
+[下载本版 Windows 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.3.1/CANoe-Fault-Injection-Tool-v2.3.1-Windows-x64.zip) · [本版操作说明](使用说明_2.3.1.txt) · [全部版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases)
 
 ## 快速体验
 
-解压完整的 Windows 包，双击 `Start-CANoe-Tool.cmd`。打开 `06_双信号同步.csv` 并选择 SYNC-01，检查点火和车速都从 0 秒开始。
+解压完整的 Windows 包，双击 `Start-CANoe-Tool.cmd`。把第一段持续时间改为 2500ms，检查表内显示 2.5 秒，原文件保持不变。
 
 源码归档不带运行环境。开发时可在 Windows 上用 Python 3.12 创建虚拟环境，安装 `requirements.txt` 后从仓库根目录启动 `python -m app.main`。
 
@@ -16,4 +16,4 @@
 
 ## 版本存档
 
-本标签对应 2026-12-14 的本地版本。通过版本标签可对比源码、示例与测试。Windows 包 SHA-256 为 `841409a0325ea437dab5f1d8db85d75c3bcf417ac14aa4a9b1ad9aec06bf9537`。
+本标签对应 2026-12-14 的本地版本。通过版本标签可对比源码、示例与测试。Windows 包 SHA-256 为 `98a4281c8b3b01256d8d1a6a4c601a007646703a9f68290d5e572d77bfcec944`。

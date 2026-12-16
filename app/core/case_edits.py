@@ -4,13 +4,51 @@ from io import BytesIO
 from pathlib import Path
 import re
 
-from .case_plan import Step, normalize_steps
+from .case_plan import Step, normalize_steps, millis
+from .models import TriggerMode
 from .manual_queue import manual_steps
 from .case_manager import CaseManager, _FIELDS
 
 
 def copy_steps(steps):
     return [Step(replace(s.req,fault_id=""),s.start_ms,s.duration_ms,s.source,s.label) for s in steps]
+
+
+def duration_input(text):
+    """Table values display seconds. A time without a unit also means seconds."""
+    if text.strip() in ("至下次更新","保持"):
+        return None
+    return millis(text) or None
+
+
+def timed_request(req,ms):
+    return replace(req, duration_ms=ms,
+                   trigger_mode=TriggerMode.TIMED if ms else TriggerMode.MANUAL)
+
+
+def retime(steps,index,ms):
+    """Resize one interval. Keep adjacent updates on the same signal contiguous."""
+    if ms is not None and not 1<=ms<=2147483647:
+        raise ValueError("时长必须为 1 至 2147483647 毫秒，或填写到结束")
+    rows=copy_steps(steps)
+    edited=rows[index]
+    edited.duration_ms=ms
+    edited.req=timed_request(edited.req,ms)
+    prior=steps[index]
+    shifted=edited
+    for old,row in zip(steps[index+1:],rows[index+1:]):
+        if row.target!=edited.target:
+            continue
+        if shifted.end_ms is None:
+            raise ValueError(f"该信号在 {old.start_ms} ms 还有赋值。需要保持到结束时，请先移除后续同信号步骤")
+        if prior.end_ms!=old.start_ms and shifted.end_ms<=old.start_ms:
+            break
+        if shifted.end_ms>2147483647:
+            raise ValueError("修改后后续开始时间超过 2147483647 毫秒")
+        row.start_ms=shifted.end_ms
+        prior,shifted=old,row
+    rows.sort(key=lambda s:s.start_ms)
+    return rows,rows.index(edited)
 
 
 def change_steps(steps,dbc,index,request=None,start=0):
@@ -31,6 +69,11 @@ def change_steps(steps,dbc,index,request=None,start=0):
     item.start_ms=start
     item.source="编辑副本"
     item.label=item.req.signal_name or item.req.fault_type.value
+    if (index is not None and item.target==rows[index].target and item.start_ms==rows[index].start_ms
+            and item.duration_ms!=rows[index].duration_ms):
+        rows,focus=retime(steps,index,item.duration_ms)
+        rows[focus]=item
+        return rows,focus
     if index is None:
         rows.append(item)
     else:

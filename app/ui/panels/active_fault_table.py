@@ -7,7 +7,7 @@ from app.ui.layout import ShortLabel
 from app.ui.panels.queue_table import QueueTable
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QSizePolicy,
-    QPushButton, QComboBox, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+    QStyledItemDelegate, QLineEdit, QPushButton, QComboBox, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from app.core.models import FAULT_TYPE_LABELS, TriggerMode, ValueKind
 
 _COLUMNS = ["步骤 / ID","总线","报文 · 信号","输入值","计划开始","持续时间","实际下发","状态","剩余","操作"]
@@ -17,6 +17,36 @@ _COLORS = {"执行中":"#007548","保持中":"#007548","已完成":"#206092","�
 
 def seconds(ms):
     return f"{ms/1000:.3f}".rstrip("0").rstrip(".")+" s"
+
+
+_DURATION_HELP="双击或按 F2 编辑持续时间。默认秒，支持 2.5、500ms、到结束。回车保存，Esc 取消。"
+
+
+class DurationDelegate(QStyledItemDelegate):
+    """Commit to the case copy only after Qt has detached its cell editor."""
+    changed=pyqtSignal(int,str)
+
+    def createEditor(self,parent,option,index):
+        editor=QLineEdit(parent)
+        editor.setObjectName("durationCell")
+        editor.setToolTip(_DURATION_HELP)
+        editor.setPlaceholderText("秒 / ms")
+        editor.setStyleSheet("QLineEdit{background:white;color:#15375b;border:2px solid #2463b9;padding:0 3px;min-height:15px}")
+        return editor
+
+    def setEditorData(self,editor,index):
+        editor.setText(index.data())
+        editor.selectAll()
+
+    def setModelData(self,editor,model,index):
+        if editor.isModified() and editor.text().strip()!=index.data():
+            editor.duration_change=(index.row(),editor.text())
+
+    def _finished(self,editor,hint):
+        change=getattr(editor,"duration_change",None)
+        if change is not None:
+            editor.duration_change=None
+            self.changed.emit(*change)
 
 
 class ActiveFaultTable(QWidget):
@@ -99,7 +129,12 @@ class ActiveFaultTable(QWidget):
         self._table = QueueTable(0,len(_COLUMNS))
         t = self._table
         t.setHorizontalHeaderLabels(_COLUMNS)
-        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.duration_delegate=DurationDelegate(t)
+        t.setItemDelegateForColumn(5,self.duration_delegate)
+        # Install after QTableView's own closeEditor slot to avoid resetting the model mid-edit.
+        self.duration_delegate.closeEditor.connect(self.duration_delegate._finished)
+        t.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked|QAbstractItemView.EditTrigger.EditKeyPressed)
+        t.horizontalHeaderItem(5).setToolTip(_DURATION_HELP)
         t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         t.verticalHeader().hide()
@@ -202,6 +237,7 @@ class ActiveFaultTable(QWidget):
         self.clear_btn.setText("清空队列" if manual else "清空计划")
         self._table.horizontalHeaderItem(4).setText("预计开始" if manual else "计划开始")
         self._table.horizontalHeaderItem(4).setToolTip("按各行定时时长累加，实际还包括读回和恢复耗时" if manual else "自用例开始计时")
+        self._table.horizontalHeaderItem(5).setText("持续时间 ✎" if steps and not running else "持续时间")
         self.steps = list(steps)
         self.busy = running
         self.origin = origin
@@ -255,6 +291,11 @@ class ActiveFaultTable(QWidget):
         for i,v in enumerate(values):
             item = QTableWidgetItem(str(v))
             item.setToolTip(tip+"\n"+"   ·   ".join(str(value) for value in values[3:9]))
+            if i==5 and row<len(self.steps) and not self.busy:
+                item.setForeground(QColor("#155bc0"))
+                item.setToolTip(_DURATION_HELP+"\n"+item.toolTip())
+            else:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             if i==7:
                 item.setForeground(QColor(_COLORS.get(v,"#6b747e")))
             if values[7] in ("执行中","保持中"):
