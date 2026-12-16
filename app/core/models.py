@@ -40,6 +40,7 @@ class FaultStatus(str, Enum):
     """
 
     OK = "ok"
+    ACK_ONLY = "仅回执"
     UNKNOWN = "unknown"
     TIMEOUT = "timeout"
     FAILED = "failed"
@@ -66,6 +67,14 @@ class FaultRequest:
     note: str = ""
     start_ms: int | None = None
     parallel_group: str = ''
+
+    @property
+    def protection_request(self):
+        return self.fault_type in (FaultType.CHECKSUM_DISTURB, FaultType.COUNTER_DISTURB)
+
+    @property
+    def receipt_label(self):
+        return "仅收到工程回执，尚未核验原始帧" if self.protection_request else "已确认"
 
 
 @dataclass
@@ -129,6 +138,7 @@ VALUE_KIND_LABELS = {
 
 FAULT_STATUS_LABELS = {
     FaultStatus.OK: "ok",
+    FaultStatus.ACK_ONLY: "仅回执",
     FaultStatus.UNKNOWN: "unknown",
     FaultStatus.TIMEOUT: "timeout",
     FaultStatus.FAILED: "failed",

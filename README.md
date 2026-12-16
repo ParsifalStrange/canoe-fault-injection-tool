@@ -1,14 +1,14 @@
-# CANoe 故障注入工具 v2.4
+# CANoe 故障注入工具 v2.5
 
-**输入值、时间与顺序编辑** · Windows x64 · Python 3.12 · CANoe 仿真工程
+**CRC 与滚动计数器校验** · Windows x64 · Python 3.12 · CANoe 仿真工程
 
-活动故障表支持直接编辑输入值、计划开始和持续时间，支持按时长重算。支持拖动调整顺序、Shift 拖动调整同步组及 Ctrl+Z 撤销最近一次表格编辑。
+按 DBC 提示候选字段，支持 11 种 CRC 预设、自定义参数、计数器区间及 JSON 规则。支持 ASC、BLF 离线分析和 ASC 追加跟踪，提供实际值与期望值、异常筛选、逐帧 CSV 报告。
 
-[下载本版 Windows 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.4/CANoe-Fault-Injection-Tool-v2.4-Windows-x64.zip) · [本版操作说明](使用说明_2.4.txt) · [全部版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases)
+[下载本版 Windows 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.5/CANoe-Fault-Injection-Tool-v2.5-Windows-x64.zip) · [本版操作说明](使用说明_2.5.txt) · [全部版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases)
 
 ## 快速体验
 
-解压完整的 Windows 包，双击 `Start-CANoe-Tool.cmd`。将第二段开始时间改为 12.5 秒，检查前段结束和末段开始是否相应更新。
+解压完整的 Windows 包，双击 `Start-CANoe-Tool.cmd`。打开“CRC 校验 → 运行示例”，核对 16 帧中有 11 帧通过、2 帧首帧、3 帧异常。
 
 源码归档不带运行环境。开发时可在 Windows 上用 Python 3.12 创建虚拟环境，安装 `requirements.txt` 后从仓库根目录启动 `python -m app.main`。
 
@@ -16,4 +16,4 @@
 
 ## 版本存档
 
-本标签对应 2026-12-14 的本地版本。通过版本标签可对比源码、示例与测试。Windows 包 SHA-256 为 `fe7d91398d8fe24ae8700060bb09f4997f5328992a614b4bacbd24536afb5ca3`。
+本标签对应 2026-12-15 的本地版本。通过版本标签可对比源码、示例与测试。Windows 包 SHA-256 为 `0d763458c7827d0344be9c5a26679cb018e1f5b93e6ecad75db8772eb0a58d38`。

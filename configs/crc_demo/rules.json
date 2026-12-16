@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "dbc_sha256": "2ad02c44652152ee3d01c01c7e0205ce34d453dc40713a6b3e861366d33445b5",
+  "rules": [
+    {
+      "message": "BenchStatus",
+      "channel": 1,
+      "crc_field": "Status_CRC",
+      "algorithm": "CRC-8/SAE-J1850",
+      "coverage": "*",
+      "zero_crc": false,
+      "prefix": "",
+      "suffix": "",
+      "counter": "RollingCounter",
+      "minimum": 0,
+      "maximum": null,
+      "poly": "",
+      "init": "",
+      "xorout": "",
+      "refin": false,
+      "refout": false
+    },
+    {
+      "message": "BenchDetail",
+      "channel": 1,
+      "crc_field": "DetailCRC",
+      "algorithm": "CRC-16/IBM-3740 (CCITT-FALSE)",
+      "coverage": "*",
+      "zero_crc": false,
+      "prefix": "12 34",
+      "suffix": "",
+      "counter": "AliveCounter",
+      "minimum": 0,
+      "maximum": 14,
+      "poly": "",
+      "init": "",
+      "xorout": "",
+      "refin": false,
+      "refout": false
+    }
+  ]
+}

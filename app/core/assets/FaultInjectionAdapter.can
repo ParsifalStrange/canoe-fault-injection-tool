@@ -10,7 +10,7 @@
  *   FI::Command          (string)  inject / stop / recover_all
  *   FI::FaultId          (string)  故障唯一 ID
  *   FI::FaultType        (string)  signal_override / cycle_time_change /
- *                                  message_drop / checksum_disturb / counter_disturb
+ *                                  message_drop
  *   FI::Bus              (string)  总线名（如 CAN1 / CAN2）
  *   FI::Message          (string)  报文名
  *   FI::Signal           (string)  信号名（仅 signal_override 使用）
@@ -26,8 +26,7 @@
  * 2. 覆盖 / 丢弃 / 周期 三种故障用"周期替代发送"实现：本节点按目标周期
  *    output 该报文（丢弃则不 output），并把 on message 钩子对该报文闭嘴，
  *    避免重复发送。不依赖目标报文的 IL 配置，也不调用其它节点的函数。
- * 3. 校验和 / 计数器 两种干扰在 on message 钩子里篡改字节，对应 CAPL 手册
- *    "在 on message 中修改信号可干扰校验和、滚动计数器"的用法。
+ * 3. 通用示例不具备项目专用校验规则，拒绝校验和及计数器干扰请求。
  * 4. 故障归属通道用 thisChannel() 匹配；Bus 名解析不到时按"不限通道"处理，
  *    保证单通道工程也能生效。
  *============================================================================*/
@@ -53,7 +52,7 @@ variables
   long gErrCode;                    // FI_Prepare 的失败码
 
   // 待生效故障（由 FI_Prepare 写入，FI_StartSlot 登记为活动故障）
-  long gKind;                       // 1=覆盖 2=周期 3=丢弃 4=校验和 5=计数器
+  long gKind;                       // 1=覆盖 2=周期 3=丢弃
   long gCanId;
   long gChannel;
   long gRaw;
@@ -77,7 +76,6 @@ variables
   msTimer gCyclicTimer[FI_MAX_FAULTS];
   long gTimerArmed[FI_MAX_FAULTS];
 
-  long gSeq;                        // 自定义滚动计数器
 }
 
 
@@ -268,14 +266,6 @@ long FI_Prepare()
     gKind = 3;
     gPeriodMs = 0; // 不发送即为丢弃
   }
-  else if (strncmp(gType, "checksum_disturb", elcount(gType)) == 0)
-  {
-    gKind = 4;
-  }
-  else if (strncmp(gType, "counter_disturb", elcount(gType)) == 0)
-  {
-    gKind = 5;
-  }
   else
   {
     gErrCode = 5; // unknown_fault_type
@@ -388,7 +378,6 @@ on start
     gKindName[i][0] = 0;
   }
 
-  gSeq = 0;
   gErrCode = 0;
   gMode = 0;
   gCount = 0;
@@ -535,7 +524,6 @@ on timer gCyclicTimer[]
 {
   long slot;
   long raw;
-  long seq;
 
   slot = this.id() - 1;
   if (slot < 0 || slot >= FI_MAX_FAULTS || gUsed[slot] != 1 || gOverride[slot] != 1)
@@ -565,77 +553,16 @@ on timer gCyclicTimer[]
     return;
   }
 
-  // 周期篡改：内容原样转发，只改变周期；顺带接管滚动计数器低 4 位
-  gSeq = gSeq + 1;
-  seq = gSeq % 16;
-  gMsgHandle[slot].byte(0) = (gMsgHandle[slot].byte(0) & 0xF0) | (seq & 0x0F);
+  // 周期修改保留原报文内容。通用示例不能假设计数器位置。
   output(gMsgHandle[slot]);
 }
 
-
-// 校验和 / 计数器干扰：在本节点发出该报文前篡改字节
 on message *
 {
-  long canId;
-  long ch;
-  long slot;
-  long raw;
-  long seq;
-  long i;
-
-  canId = this.id;
-  ch = thisChannel();
-
-  // 已被周期接管的报文由 on timer 输出，这里丢弃避免重复发送
-  if (FI_OverrideSlotOf(canId, ch) >= 0)
+  // 仅处理已由周期定时器接管的报文
+  if (FI_OverrideSlotOf(this.id, thisChannel()) >= 0)
   {
     this.cancel();
     return;
   }
-
-  for (i = 0; i < FI_MAX_FAULTS; i++)
-  {
-    if (gUsed[i] != 1)
-      continue;
-    if (gKindOf[i] != 4 && gKindOf[i] != 5)
-      continue;
-    if (gCanIdOf[i] != canId)
-      continue;
-    if (gChannelOf[i] != 0 && gChannelOf[i] != ch)
-      continue;
-
-    slot = i;
-    if (gRemain[slot] > 0)
-    {
-      if (gRemain[slot] <= 1)
-      {
-        gUsed[slot] = 0;
-        FI_RefreshActiveList();
-        return;
-      }
-      gRemain[slot] = gRemain[slot] - 1;
-    }
-
-    gSeq = gSeq + 1;
-
-    if (gKindOf[slot] == 4) // 校验和干扰：破坏首字节（本演示 DBC 未定义校验和算法）
-    {
-      raw = FI_NextValue(slot);
-      this.byte(0) = this.byte(0) ^ (raw & 0xFF) ^ 0x5A;
-      return;
-    }
-
-    // 滚动计数器干扰：接管低 4 位
-    if (gModeOf[slot] == 3)
-      seq = gRawOf[slot] & 0x0F; // 冻结
-    else
-      seq = gSeq % 16;
-    this.byte(0) = (this.byte(0) & 0xF0) | (seq & 0x0F);
-    return;
-  }
 }
-
-
-/*----------------------------------------------------------------------------
- * 初始化已合并至前面的 on start（先初始化状态，再自举 FI 系统变量）
- *--------------------------------------------------------------------------*/

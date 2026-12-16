@@ -10,9 +10,9 @@ from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel
     QStyledItemDelegate, QLineEdit, QPushButton, QComboBox, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 from app.core.models import FAULT_TYPE_LABELS, TriggerMode, ValueKind, FaultType
 
-_COLUMNS = ["步骤 / ID","总线","报文 · 信号","输入值","计划开始","持续时间","实际下发","状态","剩余","操作"]
+_COLUMNS = ["步骤 / ID","总线","报文 · 信号","输入值","计划开始","持续时间","实际下发","状态","剩余","操作","最新 CRC / RC"]
 _COLORS = {"执行中":"#007548","保持中":"#007548","已完成":"#206092","待执行":"#657383",
-           "失败":"#ba2020","恢复失败":"#ba2020","已中止":"#ba2020","写入中":"#a55d03","ok":"#007548"}
+           "失败":"#ba2020","恢复失败":"#ba2020","已中止":"#ba2020","写入中":"#a55d03","仅回执":"#a05c05","ok":"#007548"}
 
 
 def seconds(ms):
@@ -81,6 +81,7 @@ class ActiveFaultTable(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
         layout.setContentsMargins(10,6,10,6)
         layout.setSpacing(5)
+        self._crc_states=None
         self._all_columns=False
         self._sizing=False
         self._manual_target_width=None
@@ -173,7 +174,7 @@ class ActiveFaultTable(QWidget):
     def reset_columns(self):
         self._manual_target_width=None
         self._sizing=True
-        for i,w in enumerate((103,62,238,78,85,84,91,74,70,112)):
+        for i,w in enumerate((103,62,238,78,85,84,91,74,70,112,115)):
             self._table.setColumnWidth(i,w)
         self._sizing=False
         self._fit_columns()
@@ -198,7 +199,7 @@ class ActiveFaultTable(QWidget):
         try:
             t=self._table
             w=t.viewport().width()
-            hidden=set()
+            hidden={10} if self._crc_states is None else set()
             if not self._all_columns:
                 if w<1010:
                     hidden.update((6,8))
@@ -321,6 +322,25 @@ class ActiveFaultTable(QWidget):
                 item.setForeground(QColor("#105739"))
             self._table.setItem(row,i,item)
 
+    def crc_update(self, states, rebuild=False):
+        previous = self._crc_states
+        if not rebuild and previous == states:
+            return
+        self._crc_states = states
+        if (previous is None) != (states is None):
+            self._fit_columns()
+        sources = [s.req for s in self.steps] + self._manual
+        for row, req in enumerate(sources):
+            status, detail = (states or {}).get(((req.bus or "CAN1").upper(), req.message_name), ("—","无匹配的实时结果"))
+            item = self._table.item(row, 10)
+            if item is None:
+                item = QTableWidgetItem()
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                self._table.setItem(row, 10, item)
+            item.setText(status)
+            item.setToolTip("跟踪日志中该报文最近一帧的校验结果，与步骤执行状态独立。\n" + detail)
+            item.setForeground(QColor({"异常":"#b83232","通过":"#06745e","超时未更新":"#a05c05"}.get(status, "#52688a")))
+
     def refresh(self,active_faults):
         selected=self._table.currentRow()
         self._active = list(active_faults)
@@ -346,6 +366,8 @@ class ActiveFaultTable(QWidget):
             values = [f"{i+1:02d}  {s.label}",req.bus,target,val,seconds(s.start_ms),
                       seconds(s.duration_ms) if s.duration_ms is not None else "到结束",
                       "—" if s.actual_ms is None else seconds(s.actual_ms),s.status,"—","查看信号"]
+            if req.protection_request and s.status in ("执行中","保持中"):
+                values[7] = "仅回执"
             if not self.busy:
                 values[0]=f"≡  {i+1:02d}  {s.label}"
                 values[9]="拖动调序"
@@ -375,6 +397,7 @@ class ActiveFaultTable(QWidget):
                 btn.clicked.connect(lambda checked,fid=f.fault_id,sig=signal:sig.emit(fid))
                 bar.addWidget(btn)
             t.setCellWidget(i,9,buttons)
+        self.crc_update(self._crc_states, rebuild=True)
         self._fit_columns()
         self._countdowns()
         if not self.busy and 0<=selected<len(self.steps):

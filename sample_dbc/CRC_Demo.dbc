@@ -1,0 +1,17 @@
+VERSION "CRC monitor fixture 1"
+
+NS_ :
+
+BS_:
+
+BU_: Fixture Observer
+
+BO_ 801 BenchStatus: 8 Fixture
+ SG_ RollingCounter : 0|4@1+ (1,0) [0|15] "" Observer
+ SG_ SampleValue : 8|16@1+ (1,0) [0|65535] "" Observer
+ SG_ Status_CRC : 56|8@1+ (1,0) [0|255] "" Observer
+
+BO_ 802 BenchDetail: 8 Fixture
+ SG_ DetailCRC : 7|16@0+ (1,0) [0|65535] "" Observer
+ SG_ DetailValue : 16|8@1+ (1,0) [0|255] "" Observer
+ SG_ AliveCounter : 28|4@1+ (1,0) [0|14] "" Observer

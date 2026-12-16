@@ -243,6 +243,10 @@ class FaultService:
             raise FaultError("CANoe 未连接")
         if not self._client.is_measurement_running():
             raise FaultError("CANoe 未在测量中")
+        if (not req.dry_run and req.protection_request and
+                (getattr(self._client,"uses_verified_signal_override",False) is not True or
+                 getattr(self._client,"supports_demo_velocity",False) is True)):
+            raise FaultError("当前模拟或示例环境没有可确认的干扰执行器。请使用预演，或通过“CRC 校验”检查原始帧。")
         if (not req.dry_run and req.fault_type != FaultType.SIGNAL_OVERRIDE
                 and getattr(self._client, "uses_verified_signal_override", False) is True):
             try:
@@ -560,7 +564,7 @@ class FaultService:
             self._register_active(req, fid, resolved_value)
             if req.trigger_mode == TriggerMode.TIMED:
                 self._schedule_auto_recover(fid, req.duration_ms or 0)
-            self._set_message(f"{req.bus} {req.message_name}.{req.signal_name or req.fault_type.value}={resolved_value} 已确认：{fid}")
+            self._set_message(f"{req.bus} {req.message_name}.{req.signal_name or req.fault_type.value}={resolved_value} {req.receipt_label}：{fid}")
         else:
             self._set_message(message)
 
@@ -769,7 +773,7 @@ class FaultService:
                 trigger_mode=req.trigger_mode,
                 duration_ms=req.duration_ms,
                 note=req.note,
-                status=FaultStatus.OK,
+                status=FaultStatus.ACK_ONLY if req.protection_request else FaultStatus.OK,
                 started_at=datetime.now(),
             )
             self._requests[fid] = req  # 供 replay 重建请求

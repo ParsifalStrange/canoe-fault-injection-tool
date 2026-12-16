@@ -56,7 +56,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self.setWindowTitle(f"CANoe 故障注入工具 v{__version__}")
         self.setWindowIcon(QIcon(ICON))
         self.setStyleSheet(THEME)
-        self._layout_settings=QSettings("FaultBench","Layout24")
+        self._layout_settings=QSettings("FaultBench","Layout25")
         self.setMinimumSize(580,400)
         screen=self.screen().availableGeometry()
         self.resize(min(1220,screen.width()-40),min(800,screen.height()-66))
@@ -88,6 +88,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self._close_after = False
         self._close_recovery_failed = False
         self._connected_cfg = None
+        self._crc = None
         self._build_ui()
         self._connect_signals()
         self._setup_editor()
@@ -263,6 +264,9 @@ class MainWindow(QMainWindow,CaseEditor):
         case_menu.addAction("从用例库选择…",lambda:self._open_library())
         case_menu.addAction("粘贴用例步骤…", self._paste)
 
+        self.crc_action = self.menuBar().addAction("CRC 校验")
+        self.crc_action.setShortcut("Ctrl+Shift+C")
+        self.crc_action.triggered.connect(self._open_crc)
         view_menu=self.menuBar().addMenu("视图")
         self._show_log=view_menu.addAction("显示日志")
         self._show_log.setCheckable(True)
@@ -279,6 +283,32 @@ class MainWindow(QMainWindow,CaseEditor):
         log_menu = self.menuBar().addMenu("日志")
         log_menu.addAction("导出日志…", self._on_export_log)
         log_menu.addAction("查看 CANoe 日志文件…",self._open_log_file)
+
+    def _open_crc(self):
+        if self._crc is None:
+            from .dialogs.crc_monitor import Monitor
+            self._crc = Monitor(self)
+        self._crc.showNormal()
+        self._crc.raise_()
+        self._crc.activateWindow()
+
+    def _reset_crc(self):
+        if self._crc is not None:
+            if self._crc.timer.isActive():
+                self._on_log("DBC 已切换，停止原日志的 CRC 检查")
+            self._crc.restore()
+        if self._dbc_model:
+            from ..core.protection import candidates
+            count = sum(any(candidates(m)) for m in self._dbc_model.messages)
+            if count:
+                self._on_log(f"识别到 {count} 条候选报文，请在“CRC 校验”中核对项目规则")
+            else:
+                self._on_log("当前 DBC 未识别到 CRC 或计数器字段，可在“CRC 校验”中手动指定")
+
+    def _shutdown_crc(self):
+        if self._crc is not None:
+            self._crc.shutdown()
+            self._crc.hide()
 
     # ---- 连接 / 测量 ----
     def _on_connect(self, cfg_path: str, mode: str) -> None:
@@ -332,6 +362,7 @@ class MainWindow(QMainWindow,CaseEditor):
             self._parked=[]
             self._clear_plan()
             self._dbc_model=None
+            self._reset_crc()
             self.injection_tree.load_model(None)
             if self._service:
                 self._service.set_dbc_model(None)
@@ -395,6 +426,7 @@ class MainWindow(QMainWindow,CaseEditor):
             self._clear_plan()
             self._on_log("DBC 已切换，请重新选择队列信号或导入用例")
         self.injection_tree.load_model(self._dbc_model)
+        self._reset_crc()
         self.fault_config.set_target("","")
         self._show_encoding_hint("","")
         if self._service:
@@ -931,6 +963,7 @@ class MainWindow(QMainWindow,CaseEditor):
                 self._on_log("用户确认退出，仍有输入未确认恢复")
                 self._stop_write_reader()
                 self._service.stop_worker()
+                self._shutdown_crc()
                 self._save_layout()
                 event.accept()
             else:
@@ -950,6 +983,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self._stop_write_reader()
         if self._service:
             self._service.stop_worker()
+        self._shutdown_crc()
         self._save_layout()
         event.accept()
 

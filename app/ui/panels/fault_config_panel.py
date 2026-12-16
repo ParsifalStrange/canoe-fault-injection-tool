@@ -182,6 +182,9 @@ class FaultConfigPanel(QWidget):
         typ=self._selected_fault_type()
         disturb=typ in (FaultType.CHECKSUM_DISTURB,FaultType.COUNTER_DISTURB)
         self._value_edit.setPlaceholderText("新周期 (ms)" if typ==FaultType.CYCLE_TIME_CHANGE else "输入故障值")
+        self._type_combo.setToolTip("干扰依赖工程专用执行器，Ack 仅表示收到指令。查看实际报文请打开 CRC 校验。" if disturb else "")
+        if disturb:
+            self._value_edit.setPlaceholderText("需工程支持，Ack 仅为回执")
         self._value_edit.setEnabled(typ!=FaultType.MESSAGE_DROP)
         self._value_kind_combo.setEnabled(typ==FaultType.SIGNAL_OVERRIDE)
         pairs=2 if self.scroll.width()>=367 else 1

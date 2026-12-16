@@ -10,7 +10,9 @@ class DbcModel:
     def __init__(self, dbc_path: str) -> None:
         self._path = dbc_path
         from pathlib import Path
+        from hashlib import sha256
         data = Path(dbc_path).read_bytes()
+        self.digest = sha256(data).hexdigest()
         for encoding in ("utf-8-sig", "gb18030", "cp1252", "latin1"):
             try:
                 data.decode(encoding)
@@ -18,6 +20,10 @@ class DbcModel:
             except UnicodeDecodeError:
                 continue
         self._db = cantools.database.load_file(dbc_path, encoding=encoding)
+
+    @property
+    def messages(self):
+        return tuple(self._db.messages)
 
     @property
     def path(self) -> str:

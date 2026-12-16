@@ -100,7 +100,7 @@ class Timeline:
                         s.fid = fid
                         self.live[s.target] = s
                         s.status = "保持中" if s.end_ms is None else "执行中"
-                        service._log(f"[{self.run_id}] 用例 +{instant} ms  {s.req.bus} {s.req.message_name}.{s.req.signal_name} = {s.req.value} 已确认")
+                        service._log(f"[{self.run_id}] 用例 +{instant} ms  {s.req.bus} {s.req.message_name}.{s.req.signal_name} = {s.req.value} {s.req.receipt_label}")
                     if any(s.end_ms is not None and self.elapsed() > s.end_ms+20 for s in group):
                         raise RuntimeError(f"{group[0].source} 确认耗时超过本段计划，请检查报文周期或延长时长")
             if self.cancel.is_set() or (not self.events and not self.live):
@@ -154,7 +154,7 @@ class Timeline:
         reason=self.stop_reason if cancelled else "计划执行完毕"
         confirmed=sum(1 for row in self.steps if row.fid)
         elapsed=self.elapsed() if self.origin is not None else 0
-        detail=f"[{self.run_id}] {self.mode} 已确认 {confirmed}/{len(self.steps)}，耗时 {elapsed} ms"
+        detail=f"[{self.run_id}] {self.mode} 已下发 {confirmed}/{len(self.steps)}，耗时 {elapsed} ms"
         if error:
             self.stop_reason=(self.stop_reason+"，" if self.stop_reason else "")+error
             service._set_message(f"{detail}，用例中止：{self.stop_reason}")

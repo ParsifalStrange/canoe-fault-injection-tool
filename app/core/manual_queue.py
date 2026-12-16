@@ -202,7 +202,7 @@ class ManualTimeline(Timeline):
                     service._log(f"[{self.run_id}] {s.source} +{instant} ms {s.req.bus} "
                                  f"{s.req.message_name}.{s.req.signal_name or s.req.fault_type.value}"
                                  f"={s.req.value}，时长 {s.duration_ms or '保持'}，"
-                                 f"+{s.confirmed_ms} ms 已确认，ID={fid}")
+                                 f"+{s.confirmed_ms} ms {s.req.receipt_label}，ID={fid}")
             origin=time.monotonic()
             self.timers={s.target:origin+s.duration_ms/1000 for s in starts if s.duration_ms}
             self.index=end
