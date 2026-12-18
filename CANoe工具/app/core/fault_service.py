@@ -92,6 +92,7 @@ class FaultService:
         self._log = log or (lambda msg: None)
         self._queue: "queue.Queue[_Command | None]" = queue.Queue()
         self._active: dict[str, ActiveFault] = {}
+        self._deadlines: dict[str, float] = {}
         self._lab_jobs = {}
         self._verified_signals: dict[str, tuple[FaultRequest, tuple]] = {}
         self._demo_velocity_fault: tuple[str, int] | None = None
@@ -356,6 +357,7 @@ class FaultService:
         """清空活动表、请求记录与队列（测量停止后调用）。"""
         with self._lock:
             self._active.clear()
+            self._deadlines.clear()
             self._requests.clear()
             self._verified_signals.clear()
             self._lab_jobs.clear()
@@ -474,8 +476,6 @@ class FaultService:
         with self._lock:
             self._lab_jobs[fid] = (lab, req.message_name, time.monotonic())
             self._active[fid].status = FaultStatus.LAB_WAIT
-        if req.trigger_mode == TriggerMode.TIMED:
-            self._schedule_auto_recover(fid, req.duration_ms)
         self._set_message(f'TxBench {req.message_name} 已提交，等待示例发送帧 · {job.label}')
 
     def _poll_lab(self):
@@ -535,7 +535,7 @@ class FaultService:
                 wait = self._plan.wait() if self.plan_running else None
                 if self._lab_jobs:
                     wait = min(.08,wait) if wait is not None else .08
-                cmd = self._queue.get(timeout=wait)
+                cmd = self._queue.get(timeout=self._recovery_wait(wait))
             except queue.Empty:
                 continue
             if cmd is None:
@@ -611,8 +611,8 @@ class FaultService:
             else:
                 self._start_lab(lab,req,fid)
             return
-        command_lines = self._build_command(req, fid, resolved_value)
         if dry_run:
+            command_lines = self._build_command(req, fid, resolved_value)
             self._set_message("dry-run：" + "; ".join(command_lines))
             return
 
@@ -626,8 +626,6 @@ class FaultService:
                 previous = self._demo_ignition_fault[1]
             self._demo_ignition_fault = (fid, previous)
             self._register_active(req, fid, value)
-            if req.trigger_mode == TriggerMode.TIMED:
-                self._schedule_auto_recover(fid, req.duration_ms or 0)
             self._set_message(f"EngineStatus.IgnitionStatus 已更新为 {value}，总线读回一致：{fid}")
             return
         if req.fault_type == FaultType.SIGNAL_OVERRIDE and getattr(self._client, "uses_verified_signal_override", False) is True:
@@ -638,8 +636,6 @@ class FaultService:
             previous = self._client.apply_verified_signal(req, resolved_value, occupied=occupied)
             self._verified_signals.setdefault(fid, (req, previous))
             self._register_active(req, fid, resolved_value)
-            if req.trigger_mode == TriggerMode.TIMED:
-                self._schedule_auto_recover(fid, req.duration_ms or 0)
             self._set_message(f"{req.bus or 'CAN1'} {req.message_name}.{req.signal_name}={resolved_value}，总线读回一致：{fid}")
             return
         self._client.check_fi_ready()
@@ -651,7 +647,7 @@ class FaultService:
         self._client.write_sysvar("FI::Signal", req.signal_name or "")
         self._client.write_sysvar("FI::Value", resolved_value)
         self._client.write_sysvar("FI::DisturbanceMode", int(req.disturbance_mode or 0))
-        self._client.write_sysvar("FI::DisturbanceCount", int(req.disturbance_count or -1))
+        self._client.write_sysvar("FI::DisturbanceCount", int(req.disturbance_count))
         self._client.write_sysvar("FI::Command", "inject")
 
         timeout_ms = _min_ack_timeout(req.duration_ms)
@@ -660,8 +656,6 @@ class FaultService:
 
         if status == FaultStatus.OK:
             self._register_active(req, fid, resolved_value)
-            if req.trigger_mode == TriggerMode.TIMED:
-                self._schedule_auto_recover(fid, req.duration_ms or 0)
             self._set_message(f"{req.bus} {req.message_name}.{req.signal_name or req.fault_type.value}={resolved_value} {req.receipt_label}：{fid}")
         else:
             self._set_message(message)
@@ -720,8 +714,6 @@ class FaultService:
             previous = self._demo_velocity_fault[1]
         self._demo_velocity_fault = (fid, previous)
         self._register_active(req, fid, int(speed))
-        if req.trigger_mode == TriggerMode.TIMED:
-            self._schedule_auto_recover(fid, req.duration_ms or 0)
         label = "示例超限车速" if speed > 200 else "示例车速"
         self._set_message(f"CAN1 {label}已更新为 {speed}，总线读回一致：{fid}")
 
@@ -810,6 +802,7 @@ class FaultService:
         if status == FaultStatus.OK:
             with self._lock:
                 self._active.clear()
+                self._deadlines.clear()
             self._set_message("全部故障已恢复")
         else:
             self._mark_all_error(message)
@@ -886,10 +879,15 @@ class FaultService:
                 started_at=datetime.now(),
             )
             self._requests[fid] = req  # 供 replay 重建请求
+            if req.trigger_mode == TriggerMode.TIMED:
+                self._deadlines[fid] = time.monotonic() + req.duration_ms / 1000
+            else:
+                self._deadlines.pop(fid, None)
 
     def _remove_active(self, fault_id: str) -> None:
         with self._lock:
             self._active.pop(fault_id, None)
+            self._deadlines.pop(fault_id, None)
 
     def _mark_all_unknown(self, message: str) -> None:
         with self._lock:
@@ -906,22 +904,23 @@ class FaultService:
             self._last_message = message
         self._log(message)
 
-    def _schedule_auto_recover(self, fault_id: str, duration_ms: int) -> None:
-        """定时故障到点后自动下发 stop（若仍存在）。"""
+    def _recovery_wait(self, wait):
+        """Use the command worker's existing wait. A replacement invalidates queued stops."""
         with self._lock:
-            expected = self._active.get(fault_id)
-        if expected is None:
-            return
-
-        def _recover() -> None:
-            time.sleep(duration_ms / 1000.0)
-            with self._lock:
-                if (self._running and self._active.get(fault_id) is expected
-                        and not self._recover_pending and fault_id not in self._stopping_ids):
-                    self._stopping_ids.add(fault_id)
-                    self._log(f"定时时长 {duration_ms} ms 已到，恢复 {fault_id}")
-                    self._queue.put(_Command(kind="stop", fault_id=fault_id, expected_active=expected))
-        threading.Thread(target=_recover, daemon=True).start()
+            if not self._deadlines or not self._running:
+                return wait
+            now = time.monotonic()
+            for fid, deadline in list(self._deadlines.items()):
+                remaining = deadline - now
+                if remaining > 0:
+                    wait = remaining if wait is None else min(wait, remaining)
+                    continue
+                del self._deadlines[fid]
+                if not self._recover_pending and fid not in self._stopping_ids:
+                    self._stopping_ids.add(fid)
+                    self._log(f"定时时长 {self._active[fid].duration_ms} ms 已到，恢复 {fid}")
+                    self._queue.put(_Command("stop", fault_id=fid, expected_active=self._active[fid]))
+            return wait
 
     # ------------------------------------------------------------------
     # CAPL 指令文本（dry-run / 调试用）
@@ -937,7 +936,7 @@ class FaultService:
             f'FI::Signal <- "{req.signal_name or ""}"',
             f'FI::Value <- "{resolved_value}"',
             f"FI::DisturbanceMode <- {int(req.disturbance_mode or 0)}",
-            f"FI::DisturbanceCount <- {int(req.disturbance_count or -1)}",
+            f"FI::DisturbanceCount <- {int(req.disturbance_count)}",
             'FI::Command <- "inject"',
         ]
         return lines

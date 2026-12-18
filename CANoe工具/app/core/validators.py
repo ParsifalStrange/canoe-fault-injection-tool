@@ -1,6 +1,9 @@
 """故障指令校验辅助函数。"""
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
+from math import isfinite
+
 from .models import FaultRequest, FaultType, TriggerMode, ValueKind
 
 
@@ -23,9 +26,13 @@ def ensure_required(req: FaultRequest) -> None:
     elif ft in (FaultType.CHECKSUM_DISTURB, FaultType.COUNTER_DISTURB):
         if not req.message_name:
             raise ValueError("该故障类型需要选择报文")
+        count = req.disturbance_count
+        if type(count) is not int or not (count == -1 or 1 <= count <= 1_000_000):
+            raise ValueError("干扰次数须为 1 至 1000000，或 -1 表示无限")
 
-    if req.trigger_mode == TriggerMode.TIMED and not req.duration_ms:
-        raise ValueError("定时触发需要填写持续时间(ms)")
+    if req.trigger_mode == TriggerMode.TIMED:
+        if type(req.duration_ms) is not int or not 1 <= req.duration_ms <= 2147483647:
+            raise ValueError("定时时长须为 1 至 2147483647 毫秒")
 
 
 def check_signal_value(
@@ -46,20 +53,24 @@ def check_signal_value(
     if info is None:
         return None
 
+    try:
+        v = Decimal(str(value))
+    except InvalidOperation:
+        raise ValueError(f"信号 {signal_name} 的值必须是数值") from None
+    if not v.is_finite() or not isfinite(float(v)):
+        raise ValueError(f"信号 {signal_name} 需要有限数值")
     if value_kind == ValueKind.RAW:
+        if v != v.to_integral_value():
+            raise ValueError("数值无效，原始值须为整数")
         lo, hi = info.raw_min, info.raw_max
         label = "原始值"
     else:
+        v = float(v)
         lo, hi = info.min_value, info.max_value
         label = "物理值"
 
     if lo is None or hi is None:
         return None
-
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        raise ValueError(f"信号 {signal_name} 的值必须是数值") from None
 
     if v < lo or v > hi:
         return f"警告：{label} {value} 超出信号 {signal_name} 范围 [{lo}, {hi}]"

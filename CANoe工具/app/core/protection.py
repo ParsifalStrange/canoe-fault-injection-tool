@@ -1,7 +1,6 @@
 """DBC-based passive application-layer CRC and rolling-counter validation."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -228,9 +227,9 @@ def compile_rules(model, rules):
     return by_stream
 
 
-def store_rules(path, model, rules, replace=False):
+def store_rules(path, model, rules, replace=False, *, validate=compile_rules):
     rules = list(rules)
-    compile_rules(model, rules)
+    validate(model, rules)
     content = json.dumps(dict(schema=1, dbc_sha256=model.digest, rules=[asdict(r) for r in rules]),
                          indent=2, ensure_ascii=False) + '\n'
     path = Path(path)
@@ -247,13 +246,19 @@ def store_rules(path, model, rules, replace=False):
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def read_rules(path, model):
+def load_rule_list(path, model, validate):
     doc = json.loads(Path(path).read_text(encoding='utf-8-sig'))
     if not isinstance(doc, dict) or doc.get('schema') != 1 or doc.get('dbc_sha256') != model.digest:
         raise ValueError('规则格式或 DBC 指纹不匹配，请核对数据库版本')
+    if not isinstance(doc.get('rules'),list):
+        raise ValueError('规则文件应包含规则列表')
     try:
         rules = [Rule(**entry) for entry in doc['rules']]
     except (KeyError, TypeError) as exc:
         raise ValueError('规则文件缺少必要字段或格式错误') from exc
-    compile_rules(model, rules)
-    return {r.message: r for r in rules}
+    validate(model, rules)
+    return rules
+
+
+def read_rules(path, model):
+    return {r.message: r for r in load_rule_list(path, model, compile_rules)}

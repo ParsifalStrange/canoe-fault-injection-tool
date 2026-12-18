@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
     QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
+from app import EXAMPLES
 from ...core.crc_trace import Scan, frame_id
 from ...core.dbc_model import DbcModel
 from ...core.protection import OK, BAD, FIRST, candidates, read_rules, store_rules
@@ -16,7 +17,8 @@ from ..layout import ShortLabel
 from .crc_rule import RuleDialog
 
 ROOT = Path(__file__).resolve().parents[3]
-DEMO = ROOT / 'configs' / 'crc_demo'
+DEMO = EXAMPLES / 'configs' / 'crc_demo'
+DEMO_DBC = EXAMPLES / 'sample_dbc' / 'CRC_Demo.dbc'
 COLORS = {BAD:'#b83232', OK:'#06745e', FIRST:'#305fc3', '待配置':'#a05c05', '未识别':'#788698',
           '超时未更新':'#a05c05', '等待报文':'#52688a'}
 
@@ -91,6 +93,7 @@ class Monitor(QDialog):
         self.title.setProperty('title', True)
         head.addWidget(self.title, 1)
         self.demo_btn = button(head, '运行示例', self._demo)
+        self.demo_btn.setVisible(all(p.is_file() for p in (DEMO_DBC, DEMO/'rules.json', DEMO/'example.asc')))
         self.back = button(head, '返回当前 DBC', self.restore)
         layout.addLayout(head)
         tools = QHBoxLayout()
@@ -306,7 +309,7 @@ class Monitor(QDialog):
 
     def _demo(self):
         try:
-            self._set_model(DbcModel(str(ROOT/'sample_dbc'/'CRC_Demo.dbc')), True)
+            self._set_model(DbcModel(str(DEMO_DBC)), True)
             self.direction.setCurrentIndex(0)
             self.only_errors.setChecked(False)
             self.begin(DEMO/'example.asc')

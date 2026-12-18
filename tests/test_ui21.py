@@ -14,7 +14,7 @@ from app.core.case_plan import read_file, make_plan
 from app.core.dbc_model import DbcModel
 from app.core.models import FaultType, TriggerMode
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=(Path(__file__).resolve().parents[1] / "示例工程")
 CASES=ROOT/"configs"/"cases"
 
 

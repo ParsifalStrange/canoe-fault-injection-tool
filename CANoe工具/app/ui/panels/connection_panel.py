@@ -24,7 +24,7 @@ class ConnectionPanel(QWidget):
         from app import __version__
         self.brand=QLabel(f"故障注入  {__version__}")
         self.brand.setProperty("title",True)
-        self._cfg_edit=QLineEdit(str(DEMO_CFG))
+        self._cfg_edit=QLineEdit(str(DEMO_CFG) if DEMO_CFG.is_file() else '')
         self._cfg_edit.setPlaceholderText("选择工程 (.cfg)")
         self._cfg_edit.setAccessibleName("工程路径")
         self._cfg_edit.setMinimumWidth(66)

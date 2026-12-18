@@ -6,9 +6,9 @@
 
 面向 CANoe 仿真测试和软件验证人员。工具用 DBC 识别测试信号，按计划执行单条输入、手动队列或多条用例，记录下发、读回和恢复过程。v2.5 增加原始报文校验，支持从 ASC、BLF 日志检查应用层 CRC 与滚动计数器。
 
-[下载 v2.6.2 Windows x64 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.2/CANoe-Fault-Injection-Tool-v2.6.2-Windows-x64.zip) · [所有发布版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [版本对照与校验值](CHANGELOG.md) · [操作手册](使用说明_2.6.2.txt) · [开发与测试](docs/development.md)
+[下载 v2.6.3 Windows x64 免安装包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Fault-Injection-Tool-v2.6.3-Windows-x64.zip) · [示例工程](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip) · [纯源码](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Source-v2.6.3.zip) · [所有发布版本](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [版本对照与校验值](CHANGELOG.md) · [操作手册](使用说明_2.6.3.txt) · [开发与测试](docs/development.md)
 
-**v2.6.2** 支持直接输入干扰次数、CRC 通道号和时间。输入 `-1` 并确认即可恢复“无限”。滚动页面时，数值保持不变。
+**v2.6.3** 将工具和示例分开发布。日常使用只需下载 Windows x64 免安装包，解压后双击 `CANoe工具/启动工具.cmd`，再选择自己的工程和 DBC。无需安装 Python。
 
 ![v2.5 的活动故障表。点火状态保持 6 秒，车速在第 3 秒从 80 改为 30](docs/images/schedule.png)
 
@@ -16,9 +16,9 @@
 
 ## 第一次使用
 
-1. 在 [Releases](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) 下载文件名以 `Windows-x64.zip` 结尾的附件。完整解压到可写目录，双击 `Start-CANoe-Tool.cmd`。GitHub 自动生成的 Source code 压缩包供开发使用，运行方法见[源码启动](docs/development.md#从源码启动)。
-2. 首次演练请选择 **离线模拟**。在左侧确认已加载 `testTFS.dbc`，需要时选择 [示例数据库](canoe_project/simcan1/testTFS.dbc)。导入用例后可以先检查计划。
-3. 单击 **批量导入**，选择 [01_车速分段.csv](configs/cases/01_车速分段.csv)。在用例库中双击这一条，将它载入活动故障表。核对下表中的三个时刻。
+1. 要运行下面的演示，请将工具包与示例包解压到同一个可写目录，确保 `CANoe工具` 与 `示例工程` 两个文件夹并列。双击 `CANoe工具/启动工具.cmd`。若工具已打开，请重启。
+2. 首次演练请选择 **离线模拟**。在左侧确认已加载 `testTFS.dbc`，需要时选择 [示例数据库](示例工程/canoe_project/simcan1/testTFS.dbc)。导入用例后可以先检查计划。
+3. 单击 **批量导入**，选择 [01_车速分段.csv](示例工程/configs/cases/01_车速分段.csv)。在用例库中双击这一条，将它载入活动故障表。核对下表中的三个时刻。
 4. 依次选择 **连接 → 启动测量 → 开始用例**。观察第 10、11 秒的切换。最后一行保持为 0 时，点击 **结束并恢复**，检查操作日志和恢复结果。
 
 | 相对起点 | 示例目标 | 输入值 | 持续时间 | 下一步 |
@@ -51,12 +51,12 @@
 
 | 文件 | 建议核对的内容 | 配套数据库 |
 | --- | --- | --- |
-| [01 车速分段](configs/cases/01_车速分段.csv) | 中文别名、连续换值与末段保持 | `testTFS.dbc` |
-| [02 多信号时序](configs/cases/02_多信号时序.csv) | 宽表中同一行的多个信号 | `testTFS.dbc` |
-| [03 点火、门锁、车窗](configs/cases/03_点火门锁车窗.csv) | 跨报文输入与小数秒 | `testTFS.dbc` |
-| [04 发动机多信号](configs/cases/04_发动机多信号_离线.csv) | 离线演练及预期列处理 | [demo.dbc](sample_dbc/demo.dbc) |
-| [05 批量选择](configs/cases/05_批量选择示例.csv) | 同一文件的多条用例与批次切换 | `testTFS.dbc` |
-| [06 双信号同步](configs/cases/06_双信号同步.csv) | 同报文与跨报文的两个同步场景 | `testTFS.dbc` |
+| [01 车速分段](示例工程/configs/cases/01_车速分段.csv) | 中文别名、连续换值与末段保持 | `testTFS.dbc` |
+| [02 多信号时序](示例工程/configs/cases/02_多信号时序.csv) | 宽表中同一行的多个信号 | `testTFS.dbc` |
+| [03 点火、门锁、车窗](示例工程/configs/cases/03_点火门锁车窗.csv) | 跨报文输入与小数秒 | `testTFS.dbc` |
+| [04 发动机多信号](示例工程/configs/cases/04_发动机多信号_离线.csv) | 离线演练及预期列处理 | [demo.dbc](示例工程/sample_dbc/demo.dbc) |
+| [05 批量选择](示例工程/configs/cases/05_批量选择示例.csv) | 同一文件的多条用例与批次切换 | `testTFS.dbc` |
+| [06 双信号同步](示例工程/configs/cases/06_双信号同步.csv) | 同报文与跨报文的两个同步场景 | `testTFS.dbc` |
 
 更多输入示例、时间单位、同名信号处理和常见问题见 [测试人员指南](docs/testing.md)。
 
@@ -64,9 +64,9 @@
 
 ![CRC 示例的仅异常视图，包含一次 CRC 不匹配、一次计数器重复和一次跳变](docs/images/crc.png)
 
-[示例 DBC](sample_dbc/CRC_Demo.dbc) · [两条规则](configs/crc_demo/rules.json) · [16 帧原始记录](configs/crc_demo/example.asc) · [逐帧校验报告](configs/crc_demo/示例校验报告.csv)
+[示例 DBC](示例工程/sample_dbc/CRC_Demo.dbc) · [两条规则](示例工程/configs/crc_demo/rules.json) · [16 帧原始记录](示例工程/configs/crc_demo/example.asc) · [逐帧校验报告](示例工程/configs/crc_demo/示例校验报告.csv)
 
-内置示例共 16 帧。11 帧通过，2 帧用于建立各报文的计数基准，另有 3 帧异常。选择“仅异常”后，可对照以下结果验证工具。
+示例包中的接收记录共 16 帧。11 帧通过，2 帧用于建立各报文的计数基准，另有 3 帧异常。选择“仅异常”后，可对照以下结果验证工具。
 
 | 时间 | 报文 | 实际值 | 期望值 | 判定 |
 | --- | --- | --- | --- | --- |
@@ -90,7 +90,7 @@
 
 ## 版本与维护
 
-[版本历史](CHANGELOG.md)收录 v2.0 至 v2.6.2 的源码标签、变更及下载入口。
+[版本历史](CHANGELOG.md)收录 v2.0 至 v2.6.3 的源码标签、变更及下载入口。
 
 当前源码的模块职责、测试指令、工程副本和日志路径见 [开发与测试](docs/development.md)。项目包含 Windows 运行环境和第三方依赖的使用说明。使用工程样例和分发文件时，请遵守对应组件的授权条件。
 

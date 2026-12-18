@@ -6,9 +6,9 @@
 
 This Windows tool helps engineers run repeatable tests in CANoe simulations. It maps inputs to signals in a DBC, schedules individual changes or entire test batches, and records each write, readback and restoration attempt. Version 2.5 also checks application-layer CRCs and rolling counters in raw ASC and BLF traces.
 
-[Download v2.6.2 for Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.2/CANoe-Fault-Injection-Tool-v2.6.2-Windows-x64.zip) · [All releases](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [Changelog and checksums](CHANGELOG.md) · [User manual](使用说明_2.6.2.txt) · [Development and tests](docs/development.md)
+[Download v2.6.3 for Windows x64](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Fault-Injection-Tool-v2.6.3-Windows-x64.zip) · [Example projects](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip) · [Source only](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Source-v2.6.3.zip) · [All releases](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [Changelog and checksums](CHANGELOG.md) · [User manual](使用说明_2.6.3.txt) · [Development and tests](docs/development.md)
 
-**v2.6.2** lets you type the frame count, CRC channel and time directly. Enter `-1` to restore unlimited frames. Scrolling leaves these values unchanged.
+**v2.6.3** ships the tool and examples separately. For your own project, extract the Windows x64 package, double-click `CANoe工具/启动工具.cmd` and select your configuration and DBC. Python is included.
 
 The application and linked manuals are in Chinese. The steps below include the Chinese control labels so you can find them in the interface.
 
@@ -18,9 +18,9 @@ In `SYNC-01`, the ignition signal stays at 1 for six seconds. Speed starts at 80
 
 ## First run
 
-1. Under [Releases](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases), download the asset ending in `Windows-x64.zip`. Extract the entire archive to a writable folder and double-click `Start-CANoe-Tool.cmd`. For GitHub’s source archives, see [Run from source](docs/development.md#从源码启动).
-2. Choose **离线模拟** (offline simulation). Check that `testTFS.dbc` is loaded on the left. If necessary, select **加载 DBC** (load DBC) and open the [sample database](canoe_project/simcan1/testTFS.dbc).
-3. Select **批量导入** (batch import) and open [01_车速分段.csv](configs/cases/01_车速分段.csv). Double-click the case in **用例库** (case library) to load it into **活动故障** (active faults). Review the three start times below.
+1. To follow the demo, extract both the Windows and example ZIPs into one writable folder. Keep `CANoe工具` and `示例工程` side by side. Run `CANoe工具/启动工具.cmd` or restart the tool if it is already open.
+2. Choose **离线模拟** (offline simulation). Check that `testTFS.dbc` is loaded on the left. If necessary, select **加载 DBC** (load DBC) and open the [sample database](示例工程/canoe_project/simcan1/testTFS.dbc).
+3. Select **批量导入** (batch import) and open [01_车速分段.csv](示例工程/configs/cases/01_车速分段.csv). Double-click the case in **用例库** (case library) to load it into **活动故障** (active faults). Review the three start times below.
 4. Select **连接** (connect), **启动测量** (start measurement), then **开始用例** (run case). Watch the value change at 10 and 11 seconds. Once it holds at 0, select **结束并恢复** (end and restore) and check the operation log for the restoration result.
 
 | Elapsed time | Target | Value | Duration | What to expect |
@@ -53,12 +53,12 @@ The CANoe connection requires a licensed local installation. The tool prepares a
 
 | File | What it demonstrates | Database |
 | --- | --- | --- |
-| [01 Speed sequence](configs/cases/01_车速分段.csv) | Chinese aliases, direct value changes and a final hold | `testTFS.dbc` |
-| [02 Multiple signals](configs/cases/02_多信号时序.csv) | Several signal columns in one row | `testTFS.dbc` |
-| [03 Ignition, locks and windows](configs/cases/03_点火门锁车窗.csv) | Inputs across messages and fractional seconds | `testTFS.dbc` |
-| [04 Engine signals](configs/cases/04_发动机多信号_离线.csv) | Offline rehearsal and expected-value columns | [demo.dbc](sample_dbc/demo.dbc) |
-| [05 Batch selection](configs/cases/05_批量选择示例.csv) | Multiple cases in one file and transitions between cases | `testTFS.dbc` |
-| [06 Two synchronized signals](configs/cases/06_双信号同步.csv) | Signals in the same message and in different messages | `testTFS.dbc` |
+| [01 Speed sequence](示例工程/configs/cases/01_车速分段.csv) | Chinese aliases, direct value changes and a final hold | `testTFS.dbc` |
+| [02 Multiple signals](示例工程/configs/cases/02_多信号时序.csv) | Several signal columns in one row | `testTFS.dbc` |
+| [03 Ignition, locks and windows](示例工程/configs/cases/03_点火门锁车窗.csv) | Inputs across messages and fractional seconds | `testTFS.dbc` |
+| [04 Engine signals](示例工程/configs/cases/04_发动机多信号_离线.csv) | Offline rehearsal and expected-value columns | [demo.dbc](示例工程/sample_dbc/demo.dbc) |
+| [05 Batch selection](示例工程/configs/cases/05_批量选择示例.csv) | Multiple cases in one file and transitions between cases | `testTFS.dbc` |
+| [06 Two synchronized signals](示例工程/configs/cases/06_双信号同步.csv) | Signals in the same message and in different messages | `testTFS.dbc` |
 
 The [tester’s guide](docs/testing.md) covers input formats, time units, ambiguous signal names and troubleshooting.
 
@@ -66,7 +66,7 @@ The [tester’s guide](docs/testing.md) covers input formats, time units, ambigu
 
 ![The CRC example filtered to show one CRC mismatch, one repeated counter and one counter jump.](docs/images/crc.png)
 
-[Sample DBC](sample_dbc/CRC_Demo.dbc) · [Two rules](configs/crc_demo/rules.json) · [16-frame trace](configs/crc_demo/example.asc) · [Frame-by-frame report](configs/crc_demo/示例校验报告.csv)
+[Sample DBC](示例工程/sample_dbc/CRC_Demo.dbc) · [Two rules](示例工程/configs/crc_demo/rules.json) · [16-frame trace](示例工程/configs/crc_demo/example.asc) · [Frame-by-frame report](示例工程/configs/crc_demo/示例校验报告.csv)
 
 The example contains 16 frames. Eleven pass, two establish the initial counter values for the two messages, and three show errors. Select **仅异常** (errors only) to compare your results with this table.
 
@@ -79,7 +79,7 @@ The example contains 16 frames. Eleven pass, two establish the initial counter v
 - The tool suggests fields by name. Use your communication specification to set the algorithm, covered bytes, fixed Data ID and counter range. Choose from 12 CRC presets or define custom parameters. CRC and counter checks can run independently.
 - The default `testTFS.dbc` has no CRC field. To practice editing rules, load `CRC_Demo.dbc`, import the matching JSON and open `example.asc`. The tool associates rules with the SHA-256 fingerprint of the DBC contents.
 - **跟踪 ASC** (follow ASC) starts at the end of the file and reads complete records as they arrive. The active faults table shows the latest frame result for each matching channel and message. Full reports and rule snapshots are saved in `logs/crc/`.
-- The sender can update counters and CRCs offline or in a CANoe Simulated Bus working copy. Manual disturbance examples run only in the bundled TxBench. Receive checks read the recorded frames. ARXML parsing and the full AUTOSAR E2E state machine remain unsupported.
+- The sender can update counters and CRCs offline or in a CANoe Simulated Bus working copy. Manual disturbance examples run only in the optional TxBench example. Receive checks read the recorded frames. ARXML parsing and the full AUTOSAR E2E state machine remain unsupported.
 
 ## Interpret the results
 
@@ -92,7 +92,7 @@ The example contains 16 frames. Eleven pass, two establish the initial counter v
 
 ## Versions and maintenance
 
-The [changelog](CHANGELOG.md) lists source tags, changes and downloads from v2.0 through v2.6.2.
+The [changelog](CHANGELOG.md) lists source tags, changes and downloads from v2.0 through v2.6.3.
 
 See [Development and tests](docs/development.md) for the code structure, test commands, project copies and log locations. The Windows packages include a Python runtime and third-party dependencies. Follow the applicable licenses when using or distributing the examples and components.
 

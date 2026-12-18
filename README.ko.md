@@ -6,9 +6,9 @@
 
 CANoe 시뮬레이션과 소프트웨어 검증을 위한 Windows 도구입니다. DBC를 기준으로 테스트 입력을 신호에 연결하고, 단일 입력부터 수동 대기열과 여러 테스트 케이스까지 실행합니다. 각 입력의 전송 시점, 다시 읽은 값, 원래 값으로의 복원 결과를 기록합니다. v2.5부터는 ASC와 BLF 로그의 원시 프레임에서 응용 계층 CRC와 롤링 카운터도 검사할 수 있습니다.
 
-[Windows x64용 v2.6.2 무설치 패키지 다운로드](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.2/CANoe-Fault-Injection-Tool-v2.6.2-Windows-x64.zip) · [전체 릴리스](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [변경 이력 및 체크섬](CHANGELOG.md) · [사용 설명서](使用说明_2.6.2.txt) · [개발 및 테스트](docs/development.md)
+[Windows x64용 v2.6.3 무설치 패키지 다운로드](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Fault-Injection-Tool-v2.6.3-Windows-x64.zip) · [예제 프로젝트](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip) · [소스 코드](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Source-v2.6.3.zip) · [전체 릴리스](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [변경 이력 및 체크섬](CHANGELOG.md) · [사용 설명서](使用说明_2.6.3.txt) · [개발 및 테스트](docs/development.md)
 
-**v2.6.2**에서는 간섭 횟수, CRC 채널 번호와 시간을 직접 입력합니다. `-1`을 입력하고 확인하면 횟수 제한이 해제됩니다. 스크롤할 때 입력값은 바뀌지 않습니다.
+**v2.6.3**부터 도구와 예제를 별도로 배포합니다. 자체 프로젝트를 사용할 때는 Windows x64 패키지만 풀고 `CANoe工具/启动工具.cmd`를 더블 클릭한 뒤 사용할 프로젝트와 DBC를 선택하세요. Python이 포함되어 있습니다.
 
 프로그램 화면과 링크된 설명서는 중국어로 제공됩니다. 아래 절차에서는 화면에서 버튼을 쉽게 찾을 수 있도록 중국어 이름과 한국어 뜻을 함께 표기했습니다.
 
@@ -18,9 +18,9 @@ CANoe 시뮬레이션과 소프트웨어 검증을 위한 Windows 도구입니�
 
 ## 처음 실행하기
 
-1. [릴리스](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases)에서 파일명이 `Windows-x64.zip`으로 끝나는 패키지를 다운로드합니다. 쓰기 권한이 있는 폴더에 전체 압축을 풀고 `Start-CANoe-Tool.cmd`를 두 번 클릭합니다. GitHub에서 제공하는 소스 코드로 실행하려면 [소스 코드 실행 방법](docs/development.md#从源码启动)을 참고하세요.
-2. **离线模拟**(오프라인 시뮬레이션)를 선택합니다. 왼쪽에 `testTFS.dbc`가 표시되는지 확인합니다. 필요하면 **加载 DBC**(DBC 불러오기)를 눌러 [예제 데이터베이스](canoe_project/simcan1/testTFS.dbc)를 엽니다.
-3. **批量导入**(일괄 가져오기)을 눌러 [01_车速分段.csv](configs/cases/01_车速分段.csv)를 엽니다. **用例库**(테스트 케이스 목록)에서 해당 항목을 두 번 클릭하면 **活动故障**(활성 결함) 표에 실행 계획이 표시됩니다. 아래 표와 세 시작 시점을 비교합니다.
+1. 아래 예제를 실행하려면 쓰기 권한이 있는 한 폴더에 도구와 예제 압축을 모두 풀어 주세요. `CANoe工具`와 `示例工程` 폴더를 같은 위치에 두고 `CANoe工具/启动工具.cmd`를 실행하세요. 이미 열려 있으면 다시 시작하세요.
+2. **离线模拟**(오프라인 시뮬레이션)를 선택합니다. 왼쪽에 `testTFS.dbc`가 표시되는지 확인합니다. 필요하면 **加载 DBC**(DBC 불러오기)를 눌러 [예제 데이터베이스](示例工程/canoe_project/simcan1/testTFS.dbc)를 엽니다.
+3. **批量导入**(일괄 가져오기)을 눌러 [01_车速分段.csv](示例工程/configs/cases/01_车速分段.csv)를 엽니다. **用例库**(테스트 케이스 목록)에서 해당 항목을 두 번 클릭하면 **活动故障**(활성 결함) 표에 실행 계획이 표시됩니다. 아래 표와 세 시작 시점을 비교합니다.
 4. **连接**(연결) → **启动测量**(측정 시작) → **开始用例**(테스트 시작) 순으로 누릅니다. 10초와 11초 시점에 값이 바뀌는지 확인합니다. 마지막 값이 0으로 유지되면 **结束并恢复**(종료 및 복원)를 누르고 작업 로그에서 복원 결과를 확인합니다.
 
 | 경과 시간 | 대상 | 입력값 | 유지 시간 | 확인할 동작 |
@@ -49,16 +49,16 @@ CANoe에 연결하려면 PC에 유효한 라이선스가 있는 CANoe가 설치�
 - **여러 신호의 동시 입력**　여러 신호에 같은 시작 시점을 지정할 수 있습니다. 그룹 입력을 지원하는 프로젝트는 입력값을 한 번에 적용합니다. 일반 인터페이스에서는 값을 차례로 쓴 뒤 하나씩 다시 읽어 확인합니다. 실제 반영 시점은 COM 호출 시간과 시뮬레이션 일정에 따라 달라집니다.
 - **중지와 복원**　값을 계속 유지하는 단계가 있으면 결과를 확인한 뒤 **下一用例**(다음 케이스)를 선택합니다. **结束并恢复**는 남은 단계를 취소하고 초기값 복원을 시도합니다. 실행이 실패하거나 복원 여부를 확인할 수 없으면 **技术日志**(기술 로그)를 확인하세요.
 
-### 기본 제공 테스트 케이스
+### 예제 패키지의 테스트 케이스
 
 | 파일 | 확인할 내용 | 데이터베이스 |
 | --- | --- | --- |
-| [01 구간별 차속](configs/cases/01_车速分段.csv) | 중국어 별칭, 연속 값 변경 및 마지막 값 유지 | `testTFS.dbc` |
-| [02 다중 신호 입력 시점](configs/cases/02_多信号时序.csv) | 한 행에 여러 신호를 열별로 입력하는 방식 | `testTFS.dbc` |
-| [03 점화, 도어 잠금, 창문](configs/cases/03_点火门锁车窗.csv) | 서로 다른 메시지의 신호와 소수점 단위 시간 | `testTFS.dbc` |
-| [04 엔진 신호](configs/cases/04_发动机多信号_离线.csv) | 오프라인 연습 및 기댓값 열 처리 | [demo.dbc](sample_dbc/demo.dbc) |
-| [05 일괄 선택](configs/cases/05_批量选择示例.csv) | 한 파일에 포함된 여러 케이스 선택 및 전환 | `testTFS.dbc` |
-| [06 신호 두 개 동기화](configs/cases/06_双信号同步.csv) | 같은 메시지에 있는 신호와 서로 다른 메시지에 있는 신호의 동기화 | `testTFS.dbc` |
+| [01 구간별 차속](示例工程/configs/cases/01_车速分段.csv) | 중국어 별칭, 연속 값 변경 및 마지막 값 유지 | `testTFS.dbc` |
+| [02 다중 신호 입력 시점](示例工程/configs/cases/02_多信号时序.csv) | 한 행에 여러 신호를 열별로 입력하는 방식 | `testTFS.dbc` |
+| [03 점화, 도어 잠금, 창문](示例工程/configs/cases/03_点火门锁车窗.csv) | 서로 다른 메시지의 신호와 소수점 단위 시간 | `testTFS.dbc` |
+| [04 엔진 신호](示例工程/configs/cases/04_发动机多信号_离线.csv) | 오프라인 연습 및 기댓값 열 처리 | [demo.dbc](示例工程/sample_dbc/demo.dbc) |
+| [05 일괄 선택](示例工程/configs/cases/05_批量选择示例.csv) | 한 파일에 포함된 여러 케이스 선택 및 전환 | `testTFS.dbc` |
+| [06 신호 두 개 동기화](示例工程/configs/cases/06_双信号同步.csv) | 같은 메시지에 있는 신호와 서로 다른 메시지에 있는 신호의 동기화 | `testTFS.dbc` |
 
 입력 형식, 시간 단위, 이름이 같은 신호의 구분 방법과 문제 해결 절차는 [테스트 담당자 가이드](docs/testing.md)를 참고하세요.
 
@@ -66,7 +66,7 @@ CANoe에 연결하려면 PC에 유효한 라이선스가 있는 CANoe가 설치�
 
 ![이상 프레임만 표시한 CRC 예제 화면에 CRC 불일치, 카운터 반복, 카운터 순서 건너뜀이 각각 한 건씩 표시됩니다.](docs/images/crc.png)
 
-[예제 DBC](sample_dbc/CRC_Demo.dbc) · [검사 규칙 2개](configs/crc_demo/rules.json) · [원시 프레임 16개](configs/crc_demo/example.asc) · [프레임별 검사 보고서](configs/crc_demo/示例校验报告.csv)
+[예제 DBC](示例工程/sample_dbc/CRC_Demo.dbc) · [검사 규칙 2개](示例工程/configs/crc_demo/rules.json) · [원시 프레임 16개](示例工程/configs/crc_demo/example.asc) · [프레임별 검사 보고서](示例工程/configs/crc_demo/示例校验报告.csv)
 
 기본 예제의 16개 프레임 중 11개는 검사를 통과합니다. 각 메시지의 첫 프레임 2개는 카운터 기준값을 설정하는 데 사용하며, 나머지 3개에서 이상이 검출됩니다. **仅异常**(이상 항목만 표시)을 선택한 뒤 아래 결과와 비교하세요.
 
@@ -79,7 +79,7 @@ CANoe에 연결하려면 PC에 유효한 라이선스가 있는 CANoe가 설치�
 - 도구는 신호 이름을 바탕으로 필드 후보를 제안합니다. 프로젝트 통신 사양에 따라 알고리즘, 검사 대상 바이트, 고정 Data ID 및 카운터 범위를 설정하세요. CRC 기본 설정 12종과 사용자 지정 매개변수를 지원합니다. CRC와 카운터 검사는 각각 켜거나 끌 수 있습니다.
 - 기본 `testTFS.dbc`에는 CRC 필드가 없습니다. 규칙 편집을 연습하려면 `CRC_Demo.dbc`를 불러오고 해당 JSON 규칙을 가져온 뒤 `example.asc`를 엽니다. 도구는 DBC 파일 내용의 SHA-256 해시로 규칙을 구분합니다.
 - **跟踪 ASC**(ASC 추적)는 현재 파일의 끝에서 시작해 새로 기록이 완료된 행만 읽습니다. 활성 결함 표에는 해당 채널과 메시지의 최신 프레임 결과가 표시됩니다. 전체 보고서와 검사에 사용한 규칙은 `logs/crc/`에 저장됩니다.
-- 오프라인 시뮬레이션과 CANoe Simulated Bus 작업 복사본에서 송신 카운터와 CRC를 자동으로 갱신할 수 있습니다. 수동 간섭 예제는 기본 제공 TxBench에서만 동작합니다. 수신 검사는 기록된 프레임을 읽기만 합니다. ARXML 분석과 전체 AUTOSAR E2E 상태 기계는 지원하지 않습니다.
+- 오프라인 시뮬레이션과 CANoe Simulated Bus 작업 복사본에서 송신 카운터와 CRC를 자동으로 갱신할 수 있습니다. 수동 간섭 예제는 별도 예제 패키지의 TxBench에서만 동작합니다. 수신 검사는 기록된 프레임을 읽기만 합니다. ARXML 분석과 전체 AUTOSAR E2E 상태 기계는 지원하지 않습니다.
 
 ## 결과 해석
 
@@ -92,7 +92,7 @@ CANoe에 연결하려면 PC에 유효한 라이선스가 있는 CANoe가 설치�
 
 ## 버전 및 유지보수
 
-[변경 이력](CHANGELOG.md)에서 v2.0부터 v2.6.2까지의 소스 태그, 변경 사항과 다운로드 링크를 확인할 수 있습니다.
+[변경 이력](CHANGELOG.md)에서 v2.0부터 v2.6.3까지의 소스 태그, 변경 사항과 다운로드 링크를 확인할 수 있습니다.
 
 모듈별 역할, 테스트 명령어, 프로젝트 복사본과 로그 위치는 [개발 및 테스트](docs/development.md)를 참고하세요. Windows 패키지에는 Python 실행 환경과 외부 라이브러리가 포함됩니다. 예제와 구성 요소를 사용하거나 배포할 때는 각 라이선스 조건을 확인하세요.
 

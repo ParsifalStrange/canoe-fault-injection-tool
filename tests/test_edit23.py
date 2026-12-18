@@ -17,7 +17,7 @@ from app.core.canoe_client import RealCanoeClient
 from app.core.fault_service import FaultService
 from app.ui.dialogs.case_library import LibraryDialog
 
-SAMPLE=Path(__file__).resolve().parents[1]/"configs"/"cases"/"05_批量选择示例.csv"
+SAMPLE=(Path(__file__).resolve().parents[1] / "示例工程")/"configs"/"cases"/"05_批量选择示例.csv"
 
 
 def signature(steps):

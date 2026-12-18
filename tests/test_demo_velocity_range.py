@@ -27,7 +27,7 @@ def demo():
     client = DemoClient()
     client.connect("mock.cfg")
     client.start_measurement()
-    dbc = Path(__file__).resolve().parents[1] / "sample_dbc" / "testTFS.dbc"
+    dbc = (Path(__file__).resolve().parents[1] / "示例工程") / "sample_dbc" / "testTFS.dbc"
     service = FaultService(client, DbcModel(str(dbc)))
     service.start_worker()
     try:

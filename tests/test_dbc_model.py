@@ -5,7 +5,7 @@ import os
 
 from app.core.dbc_model import DbcModel
 
-_DBC = os.path.join(os.path.dirname(__file__), "..", "sample_dbc", "demo.dbc")
+_DBC = os.path.join(os.path.dirname(__file__), "..", "示例工程", "sample_dbc", "demo.dbc")
 
 
 def test_tree_matches_dbc() -> None:

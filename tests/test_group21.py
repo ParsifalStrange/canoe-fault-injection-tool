@@ -11,7 +11,7 @@ from app.core.canoe_client import RealCanoeClient,CanoeError
 from app.core.dbc_model import DbcModel
 from app.core.fault_service import FaultService
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=(Path(__file__).resolve().parents[1] / "示例工程")
 
 
 class Signal:

@@ -1,0 +1,32 @@
+﻿CANoe 故障注入工具 v2.6.3  |  独立示例工程
+
+先将免安装工具包解压到可写目录。要启用演示，再将示例包解压到同一个父目录。目录结构如下。
+  CANoe工具\启动工具.cmd
+  CANoe工具\app
+  CANoe工具\runtime
+  示例工程\canoe_project\simcan1\Configuration2.cfg
+  示例工程\examples\TxBench\Configuration2.cfg
+  示例工程\sample_dbc
+  示例工程\configs
+
+双击 CANoe工具\启动工具.cmd 即可，无需安装 Python 或下载依赖。
+“示例工程”须保持原名，并与“CANoe工具”并列。请避免解压时多套一层目录。已打开工具时请重启，使演示按钮可用。
+如需使用自己的工程，可只解压工具包并在主窗口选择自己的工程和 DBC。
+
+演示一  车速、点火、门锁和车窗
+使用 canoe_project\simcan1\Configuration2.cfg 和同目录的 testTFS.dbc。选择“离线模拟”即可先核对用例。
+从 configs\cases 导入 01_车速分段.csv，车速应从第 0 秒起保持 200 共 10 秒，第 10 秒降为 50，第 11 秒归零并保持到结束。
+02、03、05、06 号 CSV 也可配合此工程使用。04_发动机多信号_离线.csv 请配合 sample_dbc\demo.dbc。
+手动选取工程时，建议始终使用该工程目录内的对应数据库。
+
+演示二  发送端 CRC 和计数器
+使用 examples\TxBench\Configuration2.cfg 和同目录下的 testTFS.dbc、rules.json、TX_demo.csv。两套工程中的 DBC 同名，内容不同。
+在“发送端 CRC”窗口点击“离线自测”，再点“接收复核”。预期 16 帧中有 14 帧通过、2 帧建立计数基准，异常为 0。
+在空闲且未连接的窗口选择“载入示例用例”，可预览 TX-01 的三条信号输入。手动干扰可从“手动干扰示例”进入。
+
+演示三  接收端 CRC 异常识别
+打开“CRC 校验”，点击“运行示例”。使用 sample_dbc\CRC_Demo.dbc 和 configs\crc_demo 中的固定规则和记录。
+预期 16 帧中有 11 帧通过、2 帧建立基准、1 次 CRC 错和 2 次计数错。示例校验报告.csv 可作对照。
+
+项目说明
+原工程与面板按 v2.6.3 发行包保留。建议先离线演示，真实 CANoe 模式仅用于隔离的 Simulated Bus 仿真。请通过工具打开工作副本。工程文件包含原环境路径记录，换机后请核对 CANoe 依赖及路径。

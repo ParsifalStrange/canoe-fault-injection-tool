@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from decimal import Decimal, InvalidOperation
 import time
 
 from .case_plan import Step
-from .models import FaultType, TriggerMode, ValueKind
+from .models import FaultType, TriggerMode
 from .timeline import Timeline
 from .validators import ensure_required, check_signal_value
 
@@ -32,20 +31,12 @@ def manual_steps(requests, dbc):
             req=replace(original, fault_id="")
             ensure_required(req)
             duration=req.duration_ms if req.trigger_mode==TriggerMode.TIMED else None
-            if duration is not None and not 1<=duration<=2147483647:
-                raise ValueError("定时时长须为 1 至 2147483647 毫秒")
             if not dbc:
                 raise ValueError("请先加载 DBC")
             if req.fault_type==FaultType.SIGNAL_OVERRIDE:
                 sig=dbc.get_signal(req.message_name,req.signal_name)
                 if sig is None:
                     raise ValueError(f"当前 DBC 中找不到 {req.message_name}.{req.signal_name}")
-                try:
-                    number=Decimal(str(req.value))
-                except InvalidOperation:
-                    raise ValueError("请填写数值") from None
-                if not number.is_finite() or (req.value_kind==ValueKind.RAW and number!=number.to_integral_value()):
-                    raise ValueError("数值无效，原始值须为整数")
                 check_signal_value(dbc,req.message_name,req.signal_name,req.value,req.value_kind)
             elif not any(m["message_name"]==req.message_name for m in dbc.build_tree()):
                 raise ValueError(f"当前 DBC 中找不到报文 {req.message_name}")

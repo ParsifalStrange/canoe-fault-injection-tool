@@ -48,6 +48,10 @@ class TxDialog(QDialog):
         self.sample=btn(header,'载入示例用例',self._sample)
         self.demo=btn(header,'离线自测',self._demo,True)
         self.demo.setToolTip('在独立的虚拟发送端生成 16 帧并逐帧复核，不连接 CANoe，不替换当前用例')
+        available = all((SAMPLE / name).is_file() for name in ('testTFS.dbc', 'rules.json'))
+        self.demo.setVisible(available)
+        self.lab.setVisible(available and (SAMPLE / 'Configuration2.cfg').is_file())
+        self.sample.setVisible(not self.lab.isHidden() and (SAMPLE / 'TX_demo.csv').is_file())
         box.addLayout(header)
         row=QHBoxLayout()
         self.search=QLineEdit()
@@ -199,7 +203,6 @@ class TxDialog(QDialog):
         self.inspect.setEnabled(existing and ready)
         self.lab.setEnabled(ready)
         self.sample.setEnabled(ready)
-        self.demo.setEnabled(ready)
         self.demo.setEnabled(ready)
         self.read.setEnabled(bool(self.tx.rules))
 

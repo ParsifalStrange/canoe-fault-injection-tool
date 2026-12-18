@@ -18,6 +18,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
+from app import EXAMPLES
 from .models import FaultRequest, ValueKind
 from .project_workspace import prepare_demo_velocity_range, project_runtime_root, stage_project
 
@@ -35,7 +36,7 @@ FI_COMMAND_HANDLER = re.compile(
 )
 MEASUREMENT_STATUS_TIMEOUT_S = 5.0
 MEASUREMENT_STATUS_POLL_S = 0.05
-DEMO_CFG = Path(__file__).resolve().parents[2] / "canoe_project" / "simcan1" / "Configuration2.cfg"
+DEMO_CFG = EXAMPLES / "canoe_project" / "simcan1" / "Configuration2.cfg"
 SIMULATED_BUS_MODES = (1, 2)
 DEMO_PROVENANCE = "demo-source.txt"
 # 变量名 -> 初始值。真实 CANoe 的 Variables.Add(name, value) 第二个参数是“初始值”，
@@ -212,7 +213,7 @@ class RealCanoeClient(CanoeClient):
     @staticmethod
     def _is_bundled_demo(original: Path) -> bool:
         # Users may choose an identical project from an earlier installation.
-        if original.name!=DEMO_CFG.name:
+        if original.name != DEMO_CFG.name or not DEMO_CFG.is_file():
             return False
         if original.resolve()==DEMO_CFG.resolve():
             return True

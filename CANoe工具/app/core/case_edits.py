@@ -9,7 +9,7 @@ from .case_plan import Step, normalize_steps, millis, parse_signal_value
 from .models import TriggerMode, FaultType
 from .validators import ensure_required
 from .manual_queue import manual_steps
-from .case_manager import CaseManager, _FIELDS
+from .case_manager import CaseManager, _FIELDS, append_case_row
 
 
 def copy_steps(steps):
@@ -246,14 +246,12 @@ def export_batch(filename,prepared):
         ws.sheet_properties.tabColor="0B8376" if number%2 else "285588"
         widths=[]
         for n,row in enumerate(sheet_data(entry,steps,manual),1):
-            ws.append(row)
+            append_case_row(ws,n,row)
             if n==1:
                 widths=[12]*len(row)
                 ws.row_dimensions[1].height=25
             for i,value in enumerate(row,1):
                 cell=ws.cell(n,i)
-                if isinstance(value,str):
-                    cell.data_type="s"
                 if n==1:
                     cell.fill=PatternFill("solid",fgColor="173B60")
                     cell.font=Font(name="Microsoft YaHei",color="FFFFFF",bold=True,size=10)

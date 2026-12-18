@@ -16,7 +16,7 @@ from app.core.dbc_model import DbcModel
 from app.core.fault_service import FaultError, FaultService
 from app.core.models import FaultRequest, FaultType, TriggerMode
 
-_DBC = os.path.join(os.path.dirname(__file__), "..", "sample_dbc", "demo.dbc")
+_DBC = os.path.join(os.path.dirname(__file__), "..", "示例工程", "sample_dbc", "demo.dbc")
 
 
 def make_service() -> tuple[FaultService, FakeCanoeClient]:

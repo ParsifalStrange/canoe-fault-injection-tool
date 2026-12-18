@@ -1,6 +1,7 @@
 # Preserve historical files byte for byte. DBC rule identities use SHA-256.
 * -text
 *.md text eol=lf
+/CANoe工具/runtime/** export-ignore
 *.png binary
 *.ico binary
 *.stcfg binary

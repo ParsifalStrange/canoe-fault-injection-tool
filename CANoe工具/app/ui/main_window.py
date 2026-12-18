@@ -35,7 +35,7 @@ from app.ui.dialogs.case_library import LibraryDialog
 from app.core.dbc_model import DbcModel
 from app.core.fault_service import FaultError, FaultService
 from app.core.models import FAULT_TYPE_LABELS, FaultRequest, FaultType
-from app.core.case_plan import read_file, make_plan
+from app.core.case_plan import make_plan
 from app.core.models import TriggerMode, DISTURBANCE_MODES
 from app.core.canoe_client import DEMO_CFG
 from app.ui.panels.active_fault_table import ActiveFaultTable
@@ -57,7 +57,7 @@ class MainWindow(QMainWindow,CaseEditor):
         self.setWindowTitle(f"CANoe 故障注入工具 v{__version__}")
         self.setWindowIcon(QIcon(ICON))
         self.setStyleSheet(THEME)
-        self._layout_settings=QSettings("FaultBench","Layout261")
+        self._layout_settings=QSettings("FaultBench","Layout263")
         self.setMinimumSize(580,400)
         screen=self.screen().availableGeometry()
         self.resize(min(1220,screen.width()-40),min(800,screen.height()-66))
@@ -258,8 +258,8 @@ class MainWindow(QMainWindow,CaseEditor):
         case_menu.addAction("撤销上次表格编辑",self._undo_table).setShortcut("Ctrl+Z")
         case_menu.addAction("批量导出到新表…",self._batch_export).setShortcut("Ctrl+Shift+E")
         case_menu.addAction("另建手动队列",lambda:self._enqueue(self.fault_config.build_request()))
-        case_menu.addAction("导出 CSV…", self._on_export_cases_csv)
-        case_menu.addAction("导出 Excel…", self._on_export_cases_excel)
+        case_menu.addAction("导出 CSV…", lambda: self._export_cases("CSV", "csv"))
+        case_menu.addAction("导出 Excel…", lambda: self._export_cases("Excel", "xlsx"))
         case_menu.addAction("批量导入用例…", self._on_import_cases)
         self._library_action=self.menuBar().addAction("用例库 (0)")
         self._library_action.triggered.connect(lambda:self._open_library())
@@ -616,36 +616,23 @@ class MainWindow(QMainWindow,CaseEditor):
         self._show_encoding_hint(req.message_name,req.signal_name)
         self._on_log(f"用例已加载：{path}")
 
-    def _on_export_cases_csv(self) -> None:
+    def _export_cases(self, title, extension):
         path, _ = QFileDialog.getSaveFileName(
-            self, "导出用例 CSV", "configs/cases/", "CSV (*.csv)",options=QFileDialog.Option.DontConfirmOverwrite
-        )
+            self, f"导出用例 {title}", "configs/cases/", f"{title} (*.{extension})",
+            options=QFileDialog.Option.DontConfirmOverwrite)
         if not path:
             return
         try:
             self._check_output(path)
             reqs = self._requests_to_export()
-            self._case_manager.export_csv(reqs, path, manual=bool(self._queued))
-            self._on_log(f"用例已导出（共 {len(reqs)} 条）：{path}")
-        except Exception as exc:
-            self._on_log(f"导出用例失败：{exc}")
-
-    def _on_export_cases_excel(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self, "导出用例 Excel", "configs/cases/", "Excel (*.xlsx)",options=QFileDialog.Option.DontConfirmOverwrite
-        )
-        if not path:
-            return
-        try:
-            self._check_output(path)
-            reqs = self._requests_to_export()
-            self._case_manager.export_excel(reqs, path, manual=bool(self._queued))
+            export = self._case_manager.export_csv if extension == "csv" else self._case_manager.export_excel
+            export(reqs, path, manual=bool(self._queued))
             self._on_log(f"用例已导出（共 {len(reqs)} 条）：{path}")
         except Exception as exc:
             self._on_log(f"导出用例失败：{exc}")
 
     def _requests_to_export(self) -> list[FaultRequest]:
-        """导出用例：优先导出本次会话已注入的全部用例；无历史时退回当前表单。"""
+        """导出用例：依次选择手动队列、当前计划、历史请求或表单。"""
         if self._queued:
             return [replace(req) for req in self._queued]
         if self.active_table.steps:

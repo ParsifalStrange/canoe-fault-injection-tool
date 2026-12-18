@@ -1,15 +1,11 @@
 """Application-layer protection for simulated publishers. No hardware transport."""
 from __future__ import annotations
 
-import json
-import os
 import threading
 from collections import defaultdict
-from dataclasses import asdict
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
-from .protection import Checker, Rule, BAD, ALGORITHMS, CUSTOM
+from .protection import Checker, BAD, ALGORITHMS, CUSTOM, load_rule_list, store_rules
 
 
 def raw_bits(signal):
@@ -147,35 +143,12 @@ def compile_tx(model, rules):
     return result
 
 
-def save_profile(path,model,rules,*,replace=False):
-    rules=list(rules)
-    compile_tx(model,rules)
-    doc=dict(schema=1,dbc_sha256=model.digest,rules=[asdict(r) for r in rules])
-    content=json.dumps(doc,indent=2,ensure_ascii=False)+'\n'
-    path=Path(path)
-    path.parent.mkdir(exist_ok=True,parents=True)
-    if not replace:
-        with path.open('x',encoding='utf-8') as f:
-            f.write(content)
-        return
-    with NamedTemporaryFile('w',dir=path.parent,delete=False,encoding='utf-8') as f:
-        f.write(content)
-    try:
-        os.replace(f.name,path)
-    finally:
-        Path(f.name).unlink(missing_ok=True)
+def save_profile(path, model, rules, *, replace=False):
+    store_rules(path, model, rules, replace=replace, validate=compile_tx)
 
 
-def read_profile(path,model):
-    doc=json.loads(Path(path).read_text(encoding='utf-8-sig'))
-    if not isinstance(doc,dict) or doc.get('schema')!=1 or doc.get('dbc_sha256')!=model.digest:
-        raise ValueError('DBC 内容或规则格式不匹配，请按当前 DBC 重新选择规则')
-    try:
-        rules=[Rule(**item) for item in doc['rules']]
-    except (KeyError,TypeError) as exc:
-        raise ValueError('规则文件格式不正确') from exc
-    compile_tx(model,rules)
-    return rules
+def read_profile(path, model):
+    return load_rule_list(path, model, compile_tx)
 
 
 def asc_line(tx,timestamp):

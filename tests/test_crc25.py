@@ -14,7 +14,7 @@ from app.core.fault_service import FaultService, FaultError
 from app.core.canoe_client import FakeCanoeClient
 from tests.test_ui21 import app, win, process
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = (Path(__file__).resolve().parents[1] / "示例工程")
 DEMO = ROOT/'configs'/'crc_demo'
 DBC = ROOT/'sample_dbc'/'CRC_Demo.dbc'
 EXAMPLE = DEMO/'example.asc'

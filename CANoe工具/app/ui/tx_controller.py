@@ -8,10 +8,10 @@ from app.core.canoe_client import CanoeError, RealCanoeClient, FakeCanoeClient
 from app.core.tx_protection import compile_tx, save_profile, read_profile, VirtualPublisher
 from app.core.tx_simulation import prepare_workspace
 from app.core.bench_lab import BenchLab
-from app.core.bench_fixture import matches, attach_fixture
+from app import EXAMPLES
+from app.core.bench_fixture import SAMPLE, matches, attach_fixture
 
 ROOT=Path(__file__).resolve().parents[2]
-SAMPLE=ROOT/'examples'/'TxBench'
 
 
 class TxController:
@@ -42,7 +42,7 @@ class TxController:
         if model:
             self.path=ROOT/'configs'/'tx'/(model.digest+'.json')
             rx=ROOT/'configs'/'crc'/(model.digest+'.json')
-            options=[self.path,rx,SAMPLE/'rules.json',ROOT/'configs'/'crc_demo'/'rules.json']
+            options=[self.path,rx,SAMPLE/'rules.json',EXAMPLES/'configs'/'crc_demo'/'rules.json']
             for path in options:
                 if not path.exists():
                     continue

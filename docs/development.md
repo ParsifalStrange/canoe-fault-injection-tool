@@ -11,12 +11,16 @@ git clone https://github.com/ParsifalStrange/canoe-fault-injection-tool.git
 Set-Location -LiteralPath .\canoe-fault-injection-tool
 py -3.12 -m venv .venv
 & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-& .\.venv\Scripts\python.exe -m app.main
+Set-Location -LiteralPath .\CANoe工具
+& ..\.venv\Scripts\python.exe -m app.main
+Set-Location -LiteralPath ..
 ```
 
-直接调用虚拟环境中的解释器即可，无需调整 PowerShell 脚本执行策略。使用 Releases 的 Windows 包时，`Start-CANoe-Tool.cmd` 会寻找同级 `runtime` 目录。源码仓库保留应用、测试、用例和示例工程，`runtime` 随 Windows 包分发。
+直接调用虚拟环境中的解释器即可，无需调整 PowerShell 脚本执行策略。使用 Releases 的 Windows 包时，`启动工具.cmd` 会寻找同级 `runtime` 目录。源码仓库保留应用、测试、用例和示例工程，`runtime` 随 Windows 包分发。
 
 [requirements.txt](../requirements.txt) 声明依赖下限。当前 Windows 包采用 Python 3.12，界面使用 PyQt6，DBC 由 cantools 解析，Windows 接口使用 pywin32。PyYAML、openpyxl 分别用于用例文件处理，crccheck 和 python-can 用于校验及日志读取。源码安装可能解析到不同的依赖版本。
+
+应用源码位于 [CANoe工具](../CANoe工具)，演示数据位于 [示例工程](../示例工程)。两者作为同级目录发布。只解压 Windows 工具包时可使用自有工程，示例按钮自动隐藏。开发时从仓库根目录执行测试。
 
 ## 数据流
 
@@ -45,16 +49,16 @@ flowchart TD
 
 | 位置 | 职责 |
 | --- | --- |
-| [app/main.py](../app/main.py) 与 [main_window.py](../app/ui/main_window.py) | 创建 Qt 应用，协调连接、测量、用例批次及界面刷新 |
-| [dbc_model.py](../app/core/dbc_model.py) | DBC 解码、报文树、信号属性、原始值范围与内容指纹 |
-| [case_library.py](../app/core/case_library.py)、[case_plan.py](../app/core/case_plan.py) | 文件与工作表分组、解析步骤、定位目标和生成时序 |
-| [case_edits.py](../app/core/case_edits.py)、[case_editor.py](../app/ui/case_editor.py) | 编辑副本、调整时间、批量导出和表格交互 |
-| [timeline.py](../app/core/timeline.py)、[manual_queue.py](../app/core/manual_queue.py) | 计划时刻、手动顺序、同步组、取消及恢复 |
-| [fault_service.py](../app/core/fault_service.py) | 请求校验、后台执行、活动状态、确认和恢复 |
-| [canoe_client.py](../app/core/canoe_client.py)、[project_workspace.py](../app/core/project_workspace.py) | 模拟客户端、COM 会话、输入读回和工程副本准备 |
-| [write_log.py](../app/core/write_log.py) | 读取 CANoe Write 文本，独立于原始报文采集 |
-| [protection.py](../app/core/protection.py)、[crc_trace.py](../app/core/crc_trace.py) | 编译规则、匹配通道与 CAN ID、读取原始字节并比较 CRC 和计数器 |
-| [crc_monitor.py](../app/ui/dialogs/crc_monitor.py)、[crc_rule.py](../app/ui/dialogs/crc_rule.py) | 校验窗口、规则设置、跟踪状态、异常筛选和报告导出 |
+| [app/main.py](../CANoe工具/app/main.py) 与 [main_window.py](../CANoe工具/app/ui/main_window.py) | 创建 Qt 应用，协调连接、测量、用例批次及界面刷新 |
+| [dbc_model.py](../CANoe工具/app/core/dbc_model.py) | DBC 解码、报文树、信号属性、原始值范围与内容指纹 |
+| [case_library.py](../CANoe工具/app/core/case_library.py)、[case_plan.py](../CANoe工具/app/core/case_plan.py) | 文件与工作表分组、解析步骤、定位目标和生成时序 |
+| [case_edits.py](../CANoe工具/app/core/case_edits.py)、[case_editor.py](../CANoe工具/app/ui/case_editor.py) | 编辑副本、调整时间、批量导出和表格交互 |
+| [timeline.py](../CANoe工具/app/core/timeline.py)、[manual_queue.py](../CANoe工具/app/core/manual_queue.py) | 计划时刻、手动顺序、同步组、取消及恢复 |
+| [fault_service.py](../CANoe工具/app/core/fault_service.py) | 请求校验、后台执行、活动状态、确认和恢复 |
+| [canoe_client.py](../CANoe工具/app/core/canoe_client.py)、[project_workspace.py](../CANoe工具/app/core/project_workspace.py) | 模拟客户端、COM 会话、输入读回和工程副本准备 |
+| [write_log.py](../CANoe工具/app/core/write_log.py) | 读取 CANoe Write 文本，独立于原始报文采集 |
+| [protection.py](../CANoe工具/app/core/protection.py)、[crc_trace.py](../CANoe工具/app/core/crc_trace.py) | 编译规则、匹配通道与 CAN ID、读取原始字节并比较 CRC 和计数器 |
+| [crc_monitor.py](../CANoe工具/app/ui/dialogs/crc_monitor.py)、[crc_rule.py](../CANoe工具/app/ui/dialogs/crc_rule.py) | 校验窗口、规则设置、跟踪状态、异常筛选和报告导出 |
 
 ## 工程与状态管理
 
@@ -84,15 +88,15 @@ $env:QT_QPA_PLATFORM = "windows"
 & .\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider -q tests/test_crc25.py
 ```
 
-v2.6.2 在 Windows 上通过了 **247 项测试**，其中 43 项来自 [test_crc25.py](../tests/test_crc25.py)。覆盖示例工程副本、输入解析、计划执行、表格编辑、批量导出和日志校验等路径。测试使用模拟客户端、界面夹具和本地报文文件。实际 CANoe 工程的通信、信号权限、节点逻辑和被测功能仍需在目标仿真环境中验收。
+v2.6.3 在 Windows 上通过了 **265 项测试**，其中 43 项来自 [test_crc25.py](../tests/test_crc25.py)。覆盖示例工程副本、输入解析、计划执行、表格编辑、批量导出和日志校验等路径。测试使用模拟客户端、界面夹具和本地报文文件。实际 CANoe 工程的通信、信号权限、节点逻辑和被测功能仍需在目标仿真环境中验收。
 
 ## 版本归档与维护
 
-- 查看某个版本的代码可打开对应的 [Git 标签](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tags)。对比最近两个版本可用 `git diff v2.6.1 v2.6.2 -- app tests`。
+- 查看某个版本的代码可打开对应的 [Git 标签](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tags)。对比最近两个版本可用 `git diff v2.6.2 v2.6.3 -- app CANoe工具/app tests`。
 - 发布时保留应用版本号、测试、匹配的用例与操作说明。对 Windows ZIP 计算 SHA-256，校验时对照 [版本记录](../CHANGELOG.md) 或同一 Release 的 `.sha256` 附件。
 - 仓库收录版本源码及通用示例。日志、用户工作表、客户项目和本地配置不随仓库分发。已纳入 Git 的示例文件仍可能被本地工具修改，提交前请复核 `git status` 与 `git diff --cached`。
 - 项目未新增开源许可证。第三方运行环境、示例和依赖保留各自的授权条件。
 
 ## 数值输入控件
 
-[IntegerInput](../app/ui/number_input.py) 复用 Qt 的整数校验和特殊值显示，禁用步进按钮与滚轮改值。相关回归测试见 [test_number_input.py](../tests/test_number_input.py)。
+[IntegerInput](../CANoe工具/app/ui/number_input.py) 复用 Qt 的整数校验和特殊值显示，禁用步进按钮与滚轮改值。相关回归测试见 [test_number_input.py](../tests/test_number_input.py)。

@@ -4,7 +4,9 @@ from pathlib import Path
 import re
 from xml.etree import ElementTree
 
-SAMPLE = Path(__file__).resolve().parents[2] / 'examples' / 'TxBench'
+from app import EXAMPLES
+
+SAMPLE = EXAMPLES / 'examples' / 'TxBench'
 DBC = '597a4bb8bb3ce38ed907958e65a0e0648673649fdb34b831739c9d2fdfe6d79f'
 CFG = '12fa4d44e218e92f25d7b000f3d16e0570b9ed75a0cefa2b59bb851d12b6e292'
 ENGINE = '0c08c2542676d2a8d400fbc7322c6da465577c158618acac0c4be4031fa0560e'
