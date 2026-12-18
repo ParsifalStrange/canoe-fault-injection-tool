@@ -6,9 +6,11 @@
 
 CANoe 시뮬레이션과 소프트웨어 검증을 위한 Windows 도구입니다. DBC를 기준으로 테스트 입력을 신호에 연결하고, 단일 입력부터 수동 대기열과 여러 테스트 케이스까지 실행합니다. 각 입력의 전송 시점, 다시 읽은 값, 원래 값으로의 복원 결과를 기록합니다. v2.5부터는 ASC와 BLF 로그의 원시 프레임에서 응용 계층 CRC와 롤링 카운터도 검사할 수 있습니다.
 
-[Windows x64용 v2.6.3 무설치 패키지 다운로드](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Fault-Injection-Tool-v2.6.3-Windows-x64.zip) · [예제 프로젝트](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip) · [소스 코드](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Source-v2.6.3.zip) · [전체 릴리스](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases) · [변경 이력 및 체크섬](CHANGELOG.md) · [사용 설명서](使用说明_2.6.3.txt) · [개발 및 테스트](docs/development.md)
+[Windows x64용 v2.6.3-fix1 무설치 패키지 다운로드](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Fault-Injection-Tool-v2.6.3-fix1-Windows-x64.zip) · [예제 프로젝트](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Examples-v2.6.3.zip) · [소스 코드](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Source-v2.6.3-fix1.zip) · [전체 릴리스](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases) · [변경 이력 및 체크섬](CHANGELOG.md) · [사용 설명서](使用说明_2.6.3.txt) · [개발 및 테스트](docs/development.md)
 
-**v2.6.3**부터 도구와 예제를 별도로 배포합니다. 자체 프로젝트를 사용할 때는 Windows x64 패키지만 풀고 `CANoe工具/启动工具.cmd`를 더블 클릭한 뒤 사용할 프로젝트와 DBC를 선택하세요. Python이 포함되어 있습니다.
+**v2.6.3-fix1**에서는 압축을 풀 때 폴더가 한 단계 더 생겨도 TxBench를 인식합니다. 기존 v2.6.3 예제는 그대로 사용할 수 있습니다. 새 폴더에 도구를 풀고 TxBench에 다시 연결한 뒤 도구에서 측정을 시작하세요. 로그에 “TxBench 干扰已就绪”가 표시되는지 확인하세요.
+
+자체 프로젝트를 사용할 때는 Windows x64 패키지만 풀고 `CANoe工具/启动工具.cmd`를 더블 클릭한 뒤 사용할 프로젝트와 DBC를 선택하세요. Python이 포함되어 있습니다.
 
 프로그램 화면과 링크된 설명서는 중국어로 제공됩니다. 아래 절차에서는 화면에서 버튼을 쉽게 찾을 수 있도록 중국어 이름과 한국어 뜻을 함께 표기했습니다.
 
@@ -92,7 +94,7 @@ CANoe에 연결하려면 PC에 유효한 라이선스가 있는 CANoe가 설치�
 
 ## 버전 및 유지보수
 
-[변경 이력](CHANGELOG.md)에서 v2.0부터 v2.6.3까지의 소스 태그, 변경 사항과 다운로드 링크를 확인할 수 있습니다.
+[변경 이력](CHANGELOG.md)에서 v2.0부터 v2.6.3-fix1까지의 소스 태그, 변경 사항과 다운로드 링크를 확인할 수 있습니다.
 
 모듈별 역할, 테스트 명령어, 프로젝트 복사본과 로그 위치는 [개발 및 테스트](docs/development.md)를 참고하세요. Windows 패키지에는 Python 실행 환경과 외부 라이브러리가 포함됩니다. 예제와 구성 요소를 사용하거나 배포할 때는 각 라이선스 조건을 확인하세요.
 

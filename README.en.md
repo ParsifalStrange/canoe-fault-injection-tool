@@ -6,9 +6,11 @@
 
 This Windows tool helps engineers run repeatable tests in CANoe simulations. It maps inputs to signals in a DBC, schedules individual changes or entire test batches, and records each write, readback and restoration attempt. Version 2.5 also checks application-layer CRCs and rolling counters in raw ASC and BLF traces.
 
-[Download v2.6.3 for Windows x64](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Fault-Injection-Tool-v2.6.3-Windows-x64.zip) · [Example projects](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip) · [Source only](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Source-v2.6.3.zip) · [All releases](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases) · [Changelog and checksums](CHANGELOG.md) · [User manual](使用说明_2.6.3.txt) · [Development and tests](docs/development.md)
+[Download v2.6.3-fix1 for Windows x64](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Fault-Injection-Tool-v2.6.3-fix1-Windows-x64.zip) · [Example projects](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Examples-v2.6.3.zip) · [Source only](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Source-v2.6.3-fix1.zip) · [All releases](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases) · [Changelog and checksums](CHANGELOG.md) · [User manual](使用说明_2.6.3.txt) · [Development and tests](docs/development.md)
 
-**v2.6.3** ships the tool and examples separately. For your own project, extract the Windows x64 package, double-click `CANoe工具/启动工具.cmd` and select your configuration and DBC. Python is included.
+**v2.6.3-fix1** detects TxBench when extraction creates an extra folder. Keep your existing v2.6.3 examples. Extract the updated tool into a new directory, reconnect to TxBench and start measurement from the tool. Look for “TxBench 干扰已就绪” in the log.
+
+For your own project, extract the Windows x64 package, double-click `CANoe工具/启动工具.cmd` and select your configuration and DBC. Python is included.
 
 The application and linked manuals are in Chinese. The steps below include the Chinese control labels so you can find them in the interface.
 
@@ -92,7 +94,7 @@ The example contains 16 frames. Eleven pass, two establish the initial counter v
 
 ## Versions and maintenance
 
-The [changelog](CHANGELOG.md) lists source tags, changes and downloads from v2.0 through v2.6.3.
+The [changelog](CHANGELOG.md) lists source tags, changes and downloads from v2.0 through v2.6.3-fix1.
 
 See [Development and tests](docs/development.md) for the code structure, test commands, project copies and log locations. The Windows packages include a Python runtime and third-party dependencies. Follow the applicable licenses when using or distributing the examples and components.
 

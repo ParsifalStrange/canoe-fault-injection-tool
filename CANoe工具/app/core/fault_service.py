@@ -258,7 +258,11 @@ class FaultService:
         if req.protection_request and not req.dry_run and self._dbc:
             from .bench_fixture import DBC, NAMES
             if getattr(self._dbc,'digest',None)==DBC and req.message_name in NAMES:
-                raise FaultError('TxBench 干扰未就绪。请使用本版 TxBench 工程和默认发送规则，勾选启用后再从工具启动测量。')
+                if not getattr(self._client, 'tx_fields', None):
+                    raise FaultError('TxBench 干扰未就绪。请停止测量，在“发送端 CRC”勾选启用后从工具启动测量。')
+                if getattr(self._client, 'bench_copy', None) is False:
+                    raise FaultError('发送已启用，但当前工作副本没有 TxBench 控制变量。请停止测量并重新连接原版 TxBench 工程。')
+                raise FaultError('发送已启用，但 TxBench 数据库或发送规则与示例不匹配。请核对同目录的 testTFS.dbc 和 rules.json。')
         tx_fields = getattr(self._client, "tx_fields", None)
         if not req.dry_run and isinstance(tx_fields, set):
             ch = (req.bus or 'CAN1').strip().casefold()

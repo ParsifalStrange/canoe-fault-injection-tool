@@ -2,9 +2,18 @@
 
 [返回项目首页](../README.md) · [查看完整操作说明](../使用说明_2.6.3.txt)
 
+## TxBench 干扰未就绪时如何排查
+
+v2.6.3-fix1 保留原来的 2.6.3 窗口版本号。确认下载的是文件名带有 `fix1` 的工具包。工具启动时会识别同级 `示例工程`、`示例工程_v2.6.3/示例工程` 和 `CANoe-Examples-v2.6.3/示例工程`。工具包也可以保留默认的解压目录名。更改目录后请重启工具。
+
+1. 在未连接且没有计划的窗口中选择 **发送端 CRC → 手动干扰示例**。该入口默认使用离线模式。需要在 CANoe 中复测时，选择 **真实 CANoe**，并使用 Simulated Bus。
+2. 确认工程、DBC 和规则都来自同一个 `examples/TxBench` 目录。工程使用 `Configuration2.cfg`，数据库使用 `testTFS.dbc`，发送规则使用 `rules.json`。
+3. 勾选 **下次测量启用发送规则**，从工具重新连接并启动测量。旧工作副本可能没有干扰控制变量。确认日志出现 **TxBench 干扰已就绪**。
+4. 在 `BenchStatus` 或 `BenchDetail` 报文行分别测试 1 帧 CRC 偏移 +1、3 帧计数器冻结。使用 CANoe 记录的 ASC 和匹配的接收规则复核。两条报文均执行一遍时，预计出现 2 次 CRC 错和 6 次计数重复。干扰后的下一帧应恢复正常。
+
 ## 1. 准备数据库与输入
 
-使用演示材料时，请先将[示例包](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip)解压到与 `CANoe工具` 并列的 `示例工程` 目录，重启后再操作。
+使用演示材料时，请先将[示例包](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Examples-v2.6.3.zip)解压到与 `CANoe工具` 并列的 `示例工程` 目录，重启后再操作。
 
 主窗口左侧的“加载 DBC”决定本次信号映射。示例工程在 `示例工程/canoe_project/simcan1/Configuration2.cfg`。使用其他仿真工程时，先确认当前 DBC 文件名、通道和报文，再从用例库选择要运行的条目。换库后要重新核对映射。
 

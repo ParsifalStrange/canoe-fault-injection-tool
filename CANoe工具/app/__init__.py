@@ -3,4 +3,20 @@
 from pathlib import Path
 
 __version__ = "2.6.3"
-EXAMPLES = Path(__file__).resolve().parents[2] / "示例工程"
+
+
+def _example_root(base):
+    # ZIP extractors may wrap either archive in a folder named after the ZIP.
+    wrappers = (f"示例工程_v{__version__}", f"CANoe-Examples-v{__version__}")
+    roots = [base]
+    if base.name.startswith(("CANoe工具_v", "CANoe-Fault-Injection-Tool-v", "CANoe-Source-v")):
+        roots.append(base.parent)
+    for root in roots:
+        for wrapper in ("", *wrappers):
+            folder = root / wrapper / "示例工程"
+            if (folder / "examples/TxBench/Configuration2.cfg").is_file():
+                return folder
+    return base / "示例工程"
+
+
+EXAMPLES = _example_root(Path(__file__).resolve().parents[2])

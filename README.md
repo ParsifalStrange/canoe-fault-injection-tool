@@ -6,9 +6,11 @@
 
 面向 CANoe 仿真测试和软件验证人员。工具用 DBC 识别测试信号，按计划执行单条输入、手动队列或多条用例，记录下发、读回和恢复过程。v2.5 增加原始报文校验，支持从 ASC、BLF 日志检查应用层 CRC 与滚动计数器。
 
-[下载 v2.6.3 Windows x64 免安装包](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Fault-Injection-Tool-v2.6.3-Windows-x64.zip) · [示例工程](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip) · [纯源码](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Source-v2.6.3.zip) · [所有发布版本](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases) · [版本对照与校验值](CHANGELOG.md) · [操作手册](使用说明_2.6.3.txt) · [开发与测试](docs/development.md)
+[下载 v2.6.3-fix1 Windows x64 免安装包](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Fault-Injection-Tool-v2.6.3-fix1-Windows-x64.zip) · [示例工程](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Examples-v2.6.3.zip) · [纯源码](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3-fix1/CANoe-Source-v2.6.3-fix1.zip) · [所有发布版本](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases) · [版本对照与校验值](CHANGELOG.md) · [操作手册](使用说明_2.6.3.txt) · [开发与测试](docs/development.md)
 
-**v2.6.3** 将工具和示例分开发布。日常使用只需下载 Windows x64 免安装包，解压后双击 `CANoe工具/启动工具.cmd`，再选择自己的工程和 DBC。无需安装 Python。
+**v2.6.3-fix1** 修复了示例包解压后多一层目录导致的“TxBench 干扰未就绪”。已有 v2.6.3 示例包可继续使用。请在新目录解压工具，重新连接 TxBench 并从工具启动测量，确认日志显示“TxBench 干扰已就绪”。
+
+日常使用只需下载 Windows x64 免安装包，解压后双击 `CANoe工具/启动工具.cmd`，再选择自己的工程和 DBC。无需安装 Python。
 
 ![v2.5 的活动故障表。点火状态保持 6 秒，车速在第 3 秒从 80 改为 30](docs/images/schedule.png)
 
@@ -90,7 +92,7 @@
 
 ## 版本与维护
 
-[版本历史](CHANGELOG.md)收录 v2.0 至 v2.6.3 的源码标签、变更及下载入口。
+[版本历史](CHANGELOG.md)收录 v2.0 至 v2.6.3-fix1 的源码标签、变更及下载入口。
 
 当前源码的模块职责、测试指令、工程副本和日志路径见 [开发与测试](docs/development.md)。项目包含 Windows 运行环境和第三方依赖的使用说明。使用工程样例和分发文件时，请遵守对应组件的授权条件。
 
