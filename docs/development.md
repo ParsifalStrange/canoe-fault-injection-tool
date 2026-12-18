@@ -7,7 +7,7 @@
 Windows x64 推荐使用 Python 3.12。以下命令在 PowerShell 中运行。如需推送修改，请先使用具有写入权限的 GitHub 账号完成 Git 身份验证。
 
 ```powershell
-git clone https://github.com/ParsifalStrange/canoe-fault-injection-tool.git
+git clone https://github.com/Shane-Chou/canoe-fault-injection-tool.git
 Set-Location -LiteralPath .\canoe-fault-injection-tool
 py -3.12 -m venv .venv
 & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -92,7 +92,7 @@ v2.6.3 在 Windows 上通过了 **265 项测试**，其中 43 项来自 [test_cr
 
 ## 版本归档与维护
 
-- 查看某个版本的代码可打开对应的 [Git 标签](https://github.com/ParsifalStrange/canoe-fault-injection-tool/tags)。对比最近两个版本可用 `git diff v2.6.2 v2.6.3 -- app CANoe工具/app tests`。
+- 查看某个版本的代码可打开对应的 [Git 标签](https://github.com/Shane-Chou/canoe-fault-injection-tool/tags)。对比最近两个版本可用 `git diff v2.6.2 v2.6.3 -- app CANoe工具/app tests`。
 - 发布时保留应用版本号、测试、匹配的用例与操作说明。对 Windows ZIP 计算 SHA-256，校验时对照 [版本记录](../CHANGELOG.md) 或同一 Release 的 `.sha256` 附件。
 - 仓库收录版本源码及通用示例。日志、用户工作表、客户项目和本地配置不随仓库分发。已纳入 Git 的示例文件仍可能被本地工具修改，提交前请复核 `git status` 与 `git diff --cached`。
 - 项目未新增开源许可证。第三方运行环境、示例和依赖保留各自的授权条件。

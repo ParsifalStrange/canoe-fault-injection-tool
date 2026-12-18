@@ -4,7 +4,7 @@
 
 ## 1. 准备数据库与输入
 
-使用演示材料时，请先将[示例包](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip)解压到与 `CANoe工具` 并列的 `示例工程` 目录，重启后再操作。
+使用演示材料时，请先将[示例包](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip)解压到与 `CANoe工具` 并列的 `示例工程` 目录，重启后再操作。
 
 主窗口左侧的“加载 DBC”决定本次信号映射。示例工程在 `示例工程/canoe_project/simcan1/Configuration2.cfg`。使用其他仿真工程时，先确认当前 DBC 文件名、通道和报文，再从用例库选择要运行的条目。换库后要重新核对映射。
 

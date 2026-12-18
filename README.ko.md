@@ -6,7 +6,7 @@
 
 CANoe 시뮬레이션과 소프트웨어 검증을 위한 Windows 도구입니다. DBC를 기준으로 테스트 입력을 신호에 연결하고, 단일 입력부터 수동 대기열과 여러 테스트 케이스까지 실행합니다. 각 입력의 전송 시점, 다시 읽은 값, 원래 값으로의 복원 결과를 기록합니다. v2.5부터는 ASC와 BLF 로그의 원시 프레임에서 응용 계층 CRC와 롤링 카운터도 검사할 수 있습니다.
 
-[Windows x64용 v2.6.3 무설치 패키지 다운로드](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Fault-Injection-Tool-v2.6.3-Windows-x64.zip) · [예제 프로젝트](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip) · [소스 코드](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Source-v2.6.3.zip) · [전체 릴리스](https://github.com/ParsifalStrange/canoe-fault-injection-tool/releases) · [변경 이력 및 체크섬](CHANGELOG.md) · [사용 설명서](使用说明_2.6.3.txt) · [개발 및 테스트](docs/development.md)
+[Windows x64용 v2.6.3 무설치 패키지 다운로드](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Fault-Injection-Tool-v2.6.3-Windows-x64.zip) · [예제 프로젝트](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Examples-v2.6.3.zip) · [소스 코드](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases/download/v2.6.3/CANoe-Source-v2.6.3.zip) · [전체 릴리스](https://github.com/Shane-Chou/canoe-fault-injection-tool/releases) · [변경 이력 및 체크섬](CHANGELOG.md) · [사용 설명서](使用说明_2.6.3.txt) · [개발 및 테스트](docs/development.md)
 
 **v2.6.3**부터 도구와 예제를 별도로 배포합니다. 자체 프로젝트를 사용할 때는 Windows x64 패키지만 풀고 `CANoe工具/启动工具.cmd`를 더블 클릭한 뒤 사용할 프로젝트와 DBC를 선택하세요. Python이 포함되어 있습니다.
 
